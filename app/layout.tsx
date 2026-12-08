@@ -25,6 +25,7 @@ import '@/styles/group-chat.css';
 import '@/styles/mac.css';
 import '@/styles/burn.css';
 import '@/styles/vault.css';
+import '@/styles/marketing.css';
 import '@/styles/modal.css';
 import '@/styles/replay.css';
 import '@/styles/photo.css';

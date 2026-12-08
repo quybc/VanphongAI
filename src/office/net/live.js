@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { state } from '../core/state.js';
-import { $, el, short } from '../core/env.js';
+import { HQ, $, el, short } from '../core/env.js';
 import { scene } from '../scene/renderer.js';
 import { CHAIR_IDLE, DESKS, PODS, UNITS, chairs, unitOfDesk } from '../world/desks.js';
 import { canvasTex } from '../scene/blocks.js';
@@ -21,7 +21,9 @@ export function setConn(on) { const c = $('conn'); c.dataset.state = on ? 'on' :
    the nearest free area. Areas are remembered on this device, so a project comes back to the same desks tomorrow; an
    area someone else remembers is the last one handed to a newcomer. Only when every area is taken do projects share. */
 const deskOf = new Map(), rowTeam = new Map();
-const projOf = (s) => s?.git?.repo || String(s?.dir || '').split('/').filter(Boolean).pop() || tr('activity.live.otherProject');
+const MKT_DEPT_ROOM = { research: 0, product: 1, creative: 2, ads: 3, content: 0, social: 3 };
+const MKT_FLOOR_UNIT = { customers: 0, analytics: 2, ceo: 4, cmo: 4 };
+const projOf = (s) => s?.git?.repo || String(s?.dir || '').split(/[\\/]/).filter(Boolean).pop() || tr('activity.live.otherProject');
 // partners sit face to face across a pod's screen (back-left, then front-right…): one faces the camera, the other's
 // screens do; a room fills its first pod before the second
 const SEAT_ORDER = [0, 3, 1, 2, 4, 7, 5, 6];
@@ -47,8 +49,16 @@ function proDesk(s) {
   const all = UNITS.map((_, u) => u), mine = all.filter((u) => rowTeam.get(u) === proj);
   const claim = (u) => { rowTeam.set(u, proj); remember(proj, u); return free(u)[0]; };
   let d = -1;
+  if (HQ && s?.marketingDept && Object.hasOwn(MKT_DEPT_ROOM, s.marketingDept)) {
+    const target = UNITS.findIndex((u) => u.dept === MKT_DEPT_ROOM[s.marketingDept]);
+    if (target >= 0 && free(target).length) d = claim(target);
+  }
+  if (d < 0 && HQ && s?.marketingDept && Object.hasOwn(MKT_FLOOR_UNIT, s.marketingDept)) {
+    const target = MKT_FLOOR_UNIT[s.marketingDept];
+    if (target < UNITS.length && free(target).length) d = claim(target);
+  }
   const room = mine.find((u) => free(u).length);   // 1. its area, a desk free
-  if (room != null) d = free(room)[0];
+  if (d < 0 && room != null) d = free(room)[0];
   if (d < 0) { const u = (homes[proj] || []).find((x) => x < UNITS.length && empty(x)); if (u != null) d = claim(u); }   // 2. where it sat before
   if (d < 0) {   // 3. a free area: next to its own, else one nobody calls home
     const claimed = new Set(Object.entries(homes).filter(([p]) => p !== proj).flatMap(([, us]) => us));

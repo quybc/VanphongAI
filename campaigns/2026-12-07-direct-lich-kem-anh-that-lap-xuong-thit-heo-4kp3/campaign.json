@@ -1,0 +1,38 @@
+{
+  "id": "2026-12-07-direct-lich-kem-anh-that-lap-xuong-thit-heo-4kp3",
+  "kind": "direct",
+  "division": "social-auto",
+  "title": "⚡ Lịch Kèm ảnh thật — Lạp xưởng thịt heo",
+  "product": "Lạp xưởng thịt heo",
+  "accountId": "",
+  "fanpageIds": [
+    "fp-mxcxotkt-d42d"
+  ],
+  "postingMode": "immediate_after_approve",
+  "postStyle": "photo",
+  "bgColor": "",
+  "seedComments": true,
+  "commentLink": "",
+  "commentProducts": [
+    {
+      "name": "Túi thơm lavender",
+      "price": "19.000",
+      "unit": "",
+      "imageUrl": "",
+      "link": ""
+    },
+    {
+      "name": "Gối công thái học",
+      "price": "75.000",
+      "unit": "",
+      "imageUrl": "",
+      "link": ""
+    }
+  ],
+  "seoKeywords": "tết",
+  "mediaSpec": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+  "approvalMode": "manual",
+  "createdAt": 1796640062893,
+  "dir": "campaigns/2026-12-07-direct-lich-kem-anh-that-lap-xuong-thit-heo-4kp3",
+  "departments": {}
+}

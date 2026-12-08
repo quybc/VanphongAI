@@ -1,0 +1,122 @@
+{
+  "id": "2026-12-06-xoay-eo-2s6c",
+  "title": "Xoay eo",
+  "product": "Xoay eo 360 độ",
+  "audience": "cho mọi lứa tuổi",
+  "budget": "10 triệu",
+  "channels": "Facebook, TikTok, SEO Blog, Email",
+  "goal": "500 đơn đầu tiên",
+  "notes": "",
+  "createdAt": 1796568035078,
+  "dir": "campaigns/2026-12-06-xoay-eo-2s6c",
+  "departments": {
+    "cmo": {
+      "id": "cmo",
+      "name": "Ban Chiến lược (CMO)",
+      "shortName": "Chiến lược",
+      "title": "Kế hoạch Chiến lược Tổng thể",
+      "file": "01-cmo-strategy.md",
+      "status": "pending_review",
+      "revisions": 1,
+      "updatedAt": 1796570708755,
+      "history": [],
+      "error": "",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "skillsUsed": [
+        "cmo/audience-research.md",
+        "cmo/competitor-analysis.md",
+        "cmo/full-system-strategy.md",
+        "shared/humanizer-writing.md",
+        "shared/marketing-brief-template.md",
+        "shared/online-selling-playbook.md"
+      ]
+    },
+    "content": {
+      "id": "content",
+      "name": "Ban Nội dung (Content & SEO)",
+      "shortName": "Nội dung",
+      "title": "Bộ Nội dung & Copywriting",
+      "file": "02-content-copywriting.md",
+      "status": "pending_review",
+      "revisions": 1,
+      "updatedAt": 1796570778036,
+      "history": [],
+      "error": "",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "skillsUsed": [
+        "content/b2b-seo-ops.md",
+        "content/email-marketing.md",
+        "content/headline-and-copy-lab.md",
+        "shared/humanizer-writing.md",
+        "shared/marketing-brief-template.md",
+        "shared/online-selling-playbook.md"
+      ]
+    },
+    "creative": {
+      "id": "creative",
+      "name": "Ban Sáng tạo & Thiết kế (Creative)",
+      "shortName": "Sáng tạo",
+      "title": "Ý tưởng Visual, Kịch bản Video & Prompt Ảnh",
+      "file": "03-creative-design.md",
+      "status": "pending_review",
+      "revisions": 1,
+      "updatedAt": 1796570801637,
+      "history": [],
+      "error": "",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "skillsUsed": [
+        "creative/brand-voice.md",
+        "creative/landing-page-cro.md",
+        "shared/humanizer-writing.md",
+        "shared/marketing-brief-template.md",
+        "shared/online-selling-playbook.md"
+      ]
+    },
+    "ads": {
+      "id": "ads",
+      "name": "Ban Quảng cáo & Dữ liệu (Performance Ads)",
+      "shortName": "Quảng cáo",
+      "title": "Kế hoạch Chạy Ads & Dự phóng KPI",
+      "file": "04-performance-ads.md",
+      "status": "pending_review",
+      "revisions": 1,
+      "updatedAt": 1796573937672,
+      "history": [],
+      "error": "",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "skillsUsed": [
+        "ads/experiment-backlog.md",
+        "ads/paid-ads-workflow.md",
+        "shared/humanizer-writing.md",
+        "shared/marketing-brief-template.md",
+        "shared/online-selling-playbook.md"
+      ]
+    },
+    "social": {
+      "id": "social",
+      "name": "Ban Social Media & CSKH",
+      "shortName": "Social & CSKH",
+      "title": "Lịch Đăng bài & Kịch bản CSKH",
+      "file": "05-social-cs.md",
+      "status": "pending_review",
+      "revisions": 1,
+      "updatedAt": 1796570810055,
+      "history": [],
+      "error": "",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "skillsUsed": [
+        "social/content-calendar-template.md",
+        "social/social-content-copilot.md",
+        "social/social-media-workflow.md",
+        "shared/humanizer-writing.md",
+        "shared/marketing-brief-template.md",
+        "shared/online-selling-playbook.md"
+      ]
+    }
+  }
+}

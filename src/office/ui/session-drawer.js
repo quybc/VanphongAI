@@ -8,6 +8,7 @@ import { colorOf, dn, sessions, workers } from '../people/workers.js';
 import { cap, feedRow, fmtTok, fmtUsd, openFromRow, queueUi, toast } from './activity.js';
 import { goView, setView } from './camera-bar.js';
 import { closeMac, doAction, loadMac, macSnap } from './mac-drawer.js';
+import { closeMarketing } from './marketing.js';
 import { TOKEN } from '../net/live.js';
 import { unseenDone } from '../life/your-turn.js';
 import { DEMO, demoLog } from '../demo/demo.js';
@@ -30,6 +31,7 @@ export function openSession(id, opts = {}) {
   unseenDone.delete(id);
   if (!sessions.has(id)) { toast(tr('drawer.sessionGone')); return; }
   closeMac();
+  closeMarketing();
   const same = state.selectedId === id && !drS.hidden;
   state.selectedId = id; drS.hidden = false; setView(null);
   const waver = workers.get(id); if (waver && !same) waver.waveUntil = state.sim + 1.8;

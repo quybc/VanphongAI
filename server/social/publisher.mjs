@@ -1,0 +1,293 @@
+// Official Social API Publisher & Metrics Connector (Facebook Graph API, Instagram, Threads, TikTok, Signed Webhook).
+import { normalizePostComments, PUBLISH_ROLES } from './store.mjs';
+
+const FB_PERM_CODES = new Set([10, 102, 190, 200, 368]);
+
+function isPermanentHttpError(status, errJson) {
+  const code = Number(errJson?.error?.code || errJson?.code || 0);
+  if (FB_PERM_CODES.has(code)) return true;
+  // 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found are non-retryable config/content errors.
+  return status === 400 || status === 401 || status === 403 || status === 404;
+}
+
+function buildPostMessage(post) {
+  const parts = [String(post.body || '').trim()];
+  if (post.ctaLink && !String(post.body || '').includes(post.ctaLink) && !/^\[CẦN ĐIỀN/i.test(post.ctaLink)) {
+    parts.push(`👉 ${post.ctaLink}`);
+  }
+  if (post.hashtags) parts.push(String(post.hashtags).trim());
+  return parts.filter(Boolean).join('\n\n').trim();
+}
+
+function graphBase(fanpage) {
+  return process.env.OFFICE_FB_GRAPH_BASE || `https://graph.facebook.com/${fanpage.api_version || 'v21.0'}`;
+}
+
+function threadsBase() {
+  return process.env.OFFICE_THREADS_BASE || 'https://graph.threads.net/v1.0';
+}
+
+function tiktokBase() {
+  return process.env.OFFICE_TIKTOK_BASE || 'https://open.tiktokapis.com/v2';
+}
+
+async function fetchJson(url, opts = {}, timeoutMs = 25_000) {
+  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
+  const raw = await res.text();
+  let data = null;
+  try { data = JSON.parse(raw); } catch { data = null; }
+  if (!res.ok) {
+    const msg = data?.error?.message || data?.error?.error_user_msg || data?.message || raw.slice(0, 240) || `HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.code = Number(data?.error?.code || data?.code || 0);
+    err.permanent = isPermanentHttpError(res.status, data);
+    err.authExpired = res.status === 401 || [190, 102, 10, 200].includes(err.code);
+    throw err;
+  }
+  return data || {};
+}
+
+/** Publishes a post to the configured Official Platform API (or Webhook bridge) with idempotency key. */
+export async function dispatchToOfficialApi({ post, fanpage }) {
+  if (!fanpage) {
+    const err = new Error('Chưa gắn Fanpage hợp lệ cho bài đăng này.');
+    err.permanent = true;
+    throw err;
+  }
+  if (!fanpage.enabled) {
+    const err = new Error(`Fanpage "${fanpage.name}" đang tắt hoạt động.`);
+    err.permanent = true;
+    throw err;
+  }
+  if (!PUBLISH_ROLES.has(fanpage.role_scope || 'publisher')) {
+    const err = new Error(`Tài khoản Fanpage "${fanpage.name}" chỉ có quyền "${fanpage.role_scope}", không có quyền xuất bản.`);
+    err.permanent = true;
+    throw err;
+  }
+
+  const message = buildPostMessage(post);
+  const firstImage = Array.isArray(post.mediaUrls) ? (post.mediaUrls.find((u) => /^https?:\/\//i.test(String(u || ''))) || '') : '';
+  const platform = String(fanpage.platform || post.platform || '').toLowerCase();
+  const comments = normalizePostComments(post.comments).map((c, idx) => ({
+    index: idx + 1,
+    text: c.text,
+    imageUrl: /^https?:\/\//i.test(c.imageUrl) ? c.imageUrl : '',
+  }));
+  const postStyle = post.postStyle || (comments.length ? 'color_comments' : firstImage ? 'photo' : 'text');
+
+  // Optional webhook bridge (Make / n8n / Zalo / Shopee / custom official relay) or explicit webhook platform
+  if (platform === 'webhook' || (!fanpage.access_token && fanpage.webhook_url)) {
+    if (!fanpage.webhook_url) {
+      const err = new Error(`Fanpage "${fanpage.name}" chưa cấu hình Webhook URL hoặc Access Token chính thức.`);
+      err.permanent = true;
+      throw err;
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': post.dedupKey || post.id,
+    };
+    if (fanpage.access_token) headers.Authorization = `Bearer ${fanpage.access_token}`;
+    const res = await fetchJson(fanpage.webhook_url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        event: 'social_post.publish',
+        postId: post.id,
+        dedupKey: post.dedupKey,
+        campaignId: post.campaignId,
+        fanpageId: fanpage.id,
+        pageId: fanpage.page_id,
+        platform,
+        title: post.title,
+        message,
+        hashtags: post.hashtags,
+        ctaLink: post.ctaLink,
+        postStyle,
+        bgColor: post.bgColor || '',
+        imageUrl: firstImage,
+        hasImage: Boolean(firstImage),
+        mediaUrls: post.mediaUrls,
+        comments,
+        commentCount: comments.length,
+        scheduledAt: post.scheduledAt,
+      }),
+    });
+    const extId = String(res.postId || res.post_id || res.fbPostId || res.id || `${platform}-${Date.now()}`);
+    return { externalPostId: extId, externalUrl: String(res.url || res.permalink_url || res.postUrl || '') };
+  }
+
+  if (!fanpage.access_token) {
+    const err = new Error(`Fanpage "${fanpage.name}" (${platform}) chưa có Access Token API chính thức.`);
+    err.permanent = true;
+    throw err;
+  }
+
+  if (platform === 'facebook') {
+    if (!fanpage.page_id) {
+      const err = new Error(`Fanpage "${fanpage.name}" thiếu Facebook Page ID.`);
+      err.permanent = true;
+      throw err;
+    }
+    const base = graphBase(fanpage);
+    let pid = '';
+    if (firstImage) {
+      const body = new URLSearchParams({
+        url: firstImage,
+        caption: message,
+        access_token: fanpage.access_token,
+      });
+      const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+      pid = String(res.post_id || res.id || '');
+    } else {
+      const params = { message, access_token: fanpage.access_token };
+      if (post.ctaLink && /^https?:\/\//i.test(post.ctaLink)) params.link = post.ctaLink;
+      const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/feed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(params),
+      });
+      pid = String(res.id || '');
+    }
+
+    // Sequentially publish product comments under the created Facebook post when provided.
+    if (pid && comments.length) {
+      for (const c of comments) {
+        if (!c.text && !c.imageUrl) continue;
+        const cParams = new URLSearchParams({ access_token: fanpage.access_token });
+        if (c.text) cParams.set('message', c.text);
+        if (c.imageUrl) cParams.set('attachment_url', c.imageUrl);
+        try {
+          await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: cParams,
+          });
+        } catch { /* non-fatal per comment so primary published ID is preserved */ }
+      }
+    }
+
+    return {
+      externalPostId: pid,
+      externalUrl: pid ? `https://www.facebook.com/${pid.replace('_', '/posts/')}` : '',
+    };
+  }
+
+  if (platform === 'instagram') {
+    if (!fanpage.page_id || !firstImage) {
+      const err = new Error(`Instagram Business yêu cầu IG User ID và ít nhất 1 URL ảnh/video hợp lệ.`);
+      err.permanent = true;
+      throw err;
+    }
+    const base = graphBase(fanpage);
+    const container = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ image_url: firstImage, caption: message, access_token: fanpage.access_token }),
+    });
+    const published = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/media_publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ creation_id: container.id, access_token: fanpage.access_token }),
+    });
+    const pid = String(published.id || '');
+    return { externalPostId: pid, externalUrl: '' };
+  }
+
+  if (platform === 'threads') {
+    if (!fanpage.page_id) {
+      const err = new Error('Threads yêu cầu Threads User ID.');
+      err.permanent = true;
+      throw err;
+    }
+    const base = threadsBase();
+    const cParams = { media_type: firstImage ? 'IMAGE' : 'TEXT', text: message, access_token: fanpage.access_token };
+    if (firstImage) cParams.image_url = firstImage;
+    const container = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/threads`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(cParams),
+    });
+    const published = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/threads_publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ creation_id: container.id, access_token: fanpage.access_token }),
+    });
+    return { externalPostId: String(published.id || ''), externalUrl: '' };
+  }
+
+  if (platform === 'tiktok') {
+    const videoUrl = Array.isArray(post.mediaUrls) ? post.mediaUrls.find((u) => /^https?:\/\//i.test(String(u || ''))) : '';
+    if (!videoUrl) {
+      const err = new Error('TikTok Content Posting API yêu cầu URL video hợp lệ (mediaUrls).');
+      err.permanent = true;
+      throw err;
+    }
+    const res = await fetchJson(`${tiktokBase()}/post/publish/video/init/`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${fanpage.access_token}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({
+        post_info: { title: String(post.title || message).slice(0, 150), privacy_level: 'PUBLIC_TO_EVERYONE' },
+        source_info: { source: 'PULL_FROM_URL', video_url: videoUrl },
+      }),
+    });
+    return { externalPostId: String(res.data?.publish_id || ''), externalUrl: '' };
+  }
+
+  const err = new Error(`Nền tảng "${platform}" chưa hỗ trợ Token trực tiếp — hãy cấu hình Webhook URL chính thức (Zalo OA / Shopee / Make / n8n).`);
+  err.permanent = true;
+  throw err;
+}
+
+/** Fetches live engagement & reach metrics from Facebook Graph API for a published post. */
+export async function fetchOfficialMetrics({ post, fanpage }) {
+  if (!post.externalPostId || !fanpage?.access_token) {
+    return { ok: false, error: 'Thiếu externalPostId hoặc Access Token để đồng bộ chỉ số.' };
+  }
+  const platform = String(fanpage.platform || post.platform || '').toLowerCase();
+  if (platform !== 'facebook') {
+    return { ok: false, error: `Chưa hỗ trợ kéo metrics tự động cho "${platform}". Hãy cập nhật số liệu thực tế.` };
+  }
+
+  const base = graphBase(fanpage);
+  const pid = encodeURIComponent(post.externalPostId);
+  const tok = encodeURIComponent(fanpage.access_token);
+  const detail = await fetchJson(`${base}/${pid}?fields=likes.summary(true),comments.summary(true),shares&access_token=${tok}`);
+  let impressions = 0;
+  let reach = 0;
+  let clicks = 0;
+  try {
+    const ins = await fetchJson(`${base}/${pid}/insights?metric=post_impressions,post_impressions_unique,post_clicks&access_token=${tok}`);
+    for (const row of ins?.data || []) {
+      const val = Number(row?.values?.[0]?.value || 0);
+      if (row.name === 'post_impressions') impressions = val;
+      if (row.name === 'post_impressions_unique') reach = val;
+      if (row.name === 'post_clicks') clicks = val;
+    }
+  } catch { /* insights permission may be omitted; keep engagement counters */ }
+
+  return {
+    ok: true,
+    metrics: {
+      impressions,
+      reach,
+      likes: Number(detail?.likes?.summary?.total_count || 0),
+      comments: Number(detail?.comments?.summary?.total_count || 0),
+      shares: Number(detail?.shares?.count || 0),
+      clicks,
+    },
+  };
+}
+
+/** Exponential backoff for controlled retries: 2m -> 10m -> 30m. */
+export function retryBackoffMs(retryCount = 0) {
+  const table = [2 * 60_000, 10 * 60_000, 30 * 60_000];
+  return table[Math.min(retryCount, table.length - 1)];
+}

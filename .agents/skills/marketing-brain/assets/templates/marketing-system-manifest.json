@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "run_id": "replace-with-stable-run-id",
+  "status": "in_progress",
+  "created_at": "replace-with-ISO-8601",
+  "updated_at": "replace-with-ISO-8601",
+  "decision_owner": "replace-with-role",
+  "brief_version": "replace-with-version",
+  "freshness_cutoff": "replace-with-date",
+  "inputs": [],
+  "assumptions": [],
+  "open_questions": [],
+  "workstreams": [
+    {
+      "id": "audience",
+      "workflow": "references/workflow-audience.md",
+      "status": "pending",
+      "depends_on": [],
+      "inputs_version": "replace-with-version",
+      "evidence_cutoff": "replace-with-date",
+      "artifact": "AUDIENCE-RESEARCH.md",
+      "quality_status": "NEEDS_DATA",
+      "rerun_reason": null
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "MARKETING-SYSTEM.md",
+      "purpose": "decision document",
+      "source_workstreams": [],
+      "owner": "replace-with-role",
+      "version": "draft",
+      "status": "pending"
+    }
+  ],
+  "evidence": {
+    "ledger": "EVIDENCE-LEDGER.md",
+    "coverage_gaps": []
+  },
+  "quality_gates": [],
+  "change_log": []
+}

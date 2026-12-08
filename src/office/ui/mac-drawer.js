@@ -5,6 +5,7 @@ import { syncDevBoxes } from '../world/props/dev-servers.js';
 import { setLedMood } from '../world/room-update.js';
 import { queueUi, toast } from './activity.js';
 import { closeSession, drM } from './session-drawer.js';
+import { closeMarketing } from './marketing.js';
 import { chatMoved } from './group-chat.js';
 import { TOKEN } from '../net/live.js';
 import { DEMO, demoMac } from '../demo/demo.js';
@@ -16,7 +17,7 @@ export let macSnap = null;
 let confirmKey = null;
 let confirmTimer = null;
 const busyKeys = new Set();
-export function openMac() { if (state.selectedId) closeSession(); drM.hidden = false; if (small.matches) $('feed').classList.remove('feed--open'); loadMac(); clearInterval(state.macTimer); state.macTimer = setInterval(pollMac, 5000); }
+export function openMac() { if (state.selectedId) closeSession(); closeMarketing(); drM.hidden = false; if (small.matches) $('feed').classList.remove('feed--open'); loadMac(); clearInterval(state.macTimer); state.macTimer = setInterval(pollMac, 5000); }
 export function closeMac() { drM.hidden = true; clearInterval(state.macTimer); state.macTimer = setInterval(pollMac, 30000); }
 // the readings by the clock: not while the tab is hidden (each one has the server list every process; a tab hidden for
 // the evening would keep it at it all night); it reads again as soon as the tab shows

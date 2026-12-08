@@ -52,6 +52,7 @@ import { managedEnvs, otelOwner } from './otel-setup.mjs';
 import { pickLang, createT } from '../src/i18n/index.js';
 import { createLiftService } from './lift-service.mjs';
 import { dataDir } from './data-dir.mjs';
+import { createMarketingAgency } from './marketing/agency.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.OFFICE_PORT) || 4310;
@@ -333,7 +334,7 @@ function freeDesk() {
   return -1;
 }
 const pubSub = (x) => ({ id: x.id, type: x.type, desc: x.desc || '', last: x.last || null, startedAt: x.startedAt, endedAt: x.endedAt || null, steps: x.steps || 0, model: x.model || '' });
-const pub = (s) => ({ id: s.id, pid: s.pid, name: s.name, title: s.title || '', dir: tilde(s.cwd), link: s.link, desk: s.desk, status: s.status, lastPrompt: s.lastPrompt && oneLine(unwrapPaste(s.lastPrompt)),
+const pub = (s) => ({ id: s.id, pid: s.pid, name: s.name, title: s.title || '', dir: tilde(s.cwd), link: s.link, desk: s.desk, status: s.status, agent: s.agent || '', marketingDept: s.marketingDept || '', lastPrompt: s.lastPrompt && oneLine(unwrapPaste(s.lastPrompt)),
   taskStart: s.taskStart, counts: s.counts, subs: Object.values(s.subs).map(pubSub), doneSubs: (s.doneSubs || []).map(pubSub), last: s.last, acct: acctOf(s),
   entry: s.entry || '', moved: s.parked ? { to: acctShown(s.parked.to), at: s.parked.at } : null,
   lastAt: s.lastEventAt || s.createdAt, doneAt: s.doneAt || 0, todos: s.todos || [], lastReply: s.lastReply || '', origin: s.origin || '',
@@ -604,6 +605,19 @@ chat = createChatEngine({
 });
 setInterval(() => chat.clock(), 30_000).unref();
 const chatOut = () => ({ ok: true, msgs: chat.state.msgs, pinned: chat.state.pinned, typing: chat.state.typing });
+
+/* ---------- Marketing AI Company (5 departments executing campaigns to campaigns/<id>/) ---------- */
+const marketing = createMarketingAgency({
+  rootDir: ROOT,
+  dataDir: DATA_DIR,
+  sessions,
+  newSession,
+  pub,
+  broadcast,
+  chat,
+  pushFeed,
+  stats,
+});
 
 /* ---------- "Giao việc" (server/tasks.mjs): Claude Code runs started from the office ---------- */
 const taskSids = new Set(), taskQuote = new Map();   // the sessions those runs became (their leaving isn't announced: their result is); your task, quoted in the answer
@@ -974,7 +988,7 @@ setInterval(() => {
     // suite) is not quiet; a tool still open after 10 minutes probably lost its PostToolUse.
     if (s.status === 'work' && !s.busy && (!s.inTool || now - s.lastEventAt > 600_000) && now - s.lastEventAt > 20_000) { s.status = 'rest'; broadcast({ k: 'sess', s: pub(s) }); }
     // Sessions seen only through hooks (no session file) leave after 10 quiet minutes.
-    if (!s.fromFile && now - s.lastEventAt > 600_000) dropSession(key, s);
+    if (!s.fromFile && !s.marketingDept && now - s.lastEventAt > 600_000) dropSession(key, s);
     // A subagent that went quiet is finished: 90 s once its session rests, 5 min while the session still works.
     for (const [id, sub] of Object.entries(s.subs)) if (now - sub.seenAt > (s.status === 'rest' ? 90_000 : 300_000)) { finishSub(s, id, now); broadcast({ k: 'sess', s: pub(s) }); }
   }
@@ -1169,6 +1183,7 @@ async function onHook(p) {
 /* ---------- conversation view ---------- */
 const STRIP_TAGS = /<(system-reminder|ide_selection|ide_opened_file|command-message|command-name|command-args|local-command-stdout|local-command-stderr|local-command-caveat|task-notification|user-prompt-submit-hook|agent-message)[^>]*>[\s\S]*?<\/\1>/g;
 async function readLog(s, n = 120, agentId = null) {
+  if (s.marketingDept) return (marketing.getLog(s.id) || []).slice(-n);
   let file = s.transcript || (s.sid && s.cwd ? path.join(CLAUDE_DIR, 'projects', s.cwd.replace(/[^A-Za-z0-9-]/g, '-'), `${s.sid}.jsonl`) : null);
   if (agentId) {
     const dir = subDir(s);
@@ -3204,6 +3219,206 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/marketing/')) {
+    const sameOrigin = sameOriginOf(req);
+    if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
+    const maxBody = url.pathname === '/api/marketing/data/image' ? 6_000_000 : 256_000;
+    readJson(req, maxBody).then(async (b) => {
+      if (url.pathname === '/api/marketing/config') {
+        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ cấu hình API key trực tiếp trên máy chủ.' }); return; }
+        const llm = await marketing.saveConfig(b || {});
+        json(res, 200, { ok: true, llm });
+        return;
+      }
+      if (url.pathname === '/api/marketing/variants') {
+        try {
+          const out = await marketing.generatePostVariants(b || {});
+          json(res, out?.ok ? 200 : 400, out || { ok: false, error: 'Không tạo được phiên bản bài viết.' });
+        } catch (err) {
+          json(res, 502, { ok: false, error: err?.message || 'Lỗi gọi AI tạo phiên bản' });
+        }
+        return;
+      }
+      if (url.pathname === '/api/marketing/campaign') {
+        const out = await marketing.createCampaign(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/quick') {
+        const out = await marketing.createQuickTask(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/schedule') {
+        const out = await marketing.createSchedule(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/schedule/toggle') {
+        const out = await marketing.toggleSchedule(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/schedule/run') {
+        const out = await marketing.runScheduleNow(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/schedule/delete') {
+        const out = await marketing.deleteSchedule(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/retry') {
+        const out = await marketing.retryCampaign(b?.campaignId, b?.deptId || '');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/approve') {
+        const out = await marketing.approveDeliverable(b?.campaignId, b?.deptId);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/approve-all') {
+        const out = await marketing.approveAll(b?.campaignId);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/revise') {
+        const out = await marketing.reviseDeliverable(b?.campaignId, b?.deptId, b?.feedback);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/file') {
+        const out = await marketing.updateDeliverableContent(b?.campaignId, b?.deptId, b?.content);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/data') {
+        const out = await marketing.saveCompanyData(b?.id, b?.content);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/data/upload') {
+        const out = await marketing.uploadCompanyData(b?.name, b?.content);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/data/delete') {
+        const out = await marketing.deleteCompanyData(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/marketing/data/image') {
+        const out = await marketing.saveProductImage(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/social/')) {
+    const sameOrigin = sameOriginOf(req);
+    if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
+    readJson(req).then(async (b) => {
+      if (url.pathname === '/api/social/facebook/app') {
+        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ cấu hình Meta App Secret trực tiếp trên máy chủ.' }); return; }
+        const out = marketing.saveMetaApp(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/facebook/pages/sync') {
+        const out = await marketing.syncFacebookPages(b?.accountId);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/facebook/accounts/check') {
+        const out = await marketing.checkFacebookAccount(b?.accountId);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/facebook/accounts/disconnect') {
+        const out = await marketing.disconnectFacebookAccount(b?.accountId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/fanpages/default') {
+        const out = marketing.setDefaultFanpage(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/fanpages') {
+        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ quản lý token Fanpage trực tiếp trên máy chủ.' }); return; }
+        const out = marketing.saveFanpage(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/fanpages/delete') {
+        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ xoá Fanpage trực tiếp trên máy chủ.' }); return; }
+        const out = marketing.deleteFanpage(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/campaign/pause') {
+        const out = await marketing.pauseCampaign(b?.campaignId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/campaign/resume') {
+        const out = await marketing.resumeCampaign(b?.campaignId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/approve') {
+        const out = await marketing.approveSocialPosts(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/reject') {
+        const out = marketing.rejectSocialPost(b?.postId, b?.reason, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/delete') {
+        const out = marketing.deleteSocialPost(b?.postId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/update') {
+        const out = marketing.updateSocialPost(b?.postId, b?.patch || b || {}, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/publish-now') {
+        const out = await marketing.publishPostNow(b?.postId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/publish-direct') {
+        const out = await marketing.publishDirectFromWizard(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/retry') {
+        const out = await marketing.retrySocialPost(b?.postId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/metrics') {
+        const out = await marketing.syncPostMetrics(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/queue/tick') {
+        const results = await marketing.processPublishQueue();
+        json(res, 200, { ok: true, results, social: marketing.getSocialState() });
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
   // The page's own files (bundles, fonts, the QR library, the icons and share card in app/): public, no token needed.
   // In development also Next's overlay.
   if (url.pathname.startsWith('/_next/') || url.pathname.startsWith('/assets/') || PAGE_FILES.has(url.pathname) || (DEV && url.pathname.startsWith('/__nextjs'))) { nextHandle(req, res); return; }
@@ -3222,6 +3437,17 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/quick') { let list = null; try { list = JSON.parse(fs.readFileSync(QUICK_FILE, 'utf8')); } catch { /* the page's own until you change them */ } json(res, 200, { ok: true, list }); return; }
   if (url.pathname === '/api/claude-version') { json(res, 200, { ok: true, ...claudeVersion.get() }); return; }   // (a new one: someone goes to Thế Giới Di Động, outings.js)
   if (url.pathname === '/api/push') { json(res, 200, { ok: true, key: push.publicKey, count: push.count(), on: push.has(String(url.searchParams.get('endpoint') || '')) }); return; }
+  if (url.pathname === '/api/marketing/data/image') {
+    const file = marketing.resolveProductImageFile(String(url.searchParams.get('file') || ''));
+    const type = file && IMG_EXT[path.extname(file).slice(1).toLowerCase()];
+    if (!type) { res.writeHead(404).end(); return; }
+    fsp.stat(file).then((st) => {
+      if (!st.isFile() || st.size > 10e6) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    }).catch(() => { res.writeHead(404).end(); });
+    return;
+  }
   if (url.pathname === '/api/image') {   // (sandboxed and never sniffed: an SVG can't run anything opened on its own)
     const file = images.get(String(url.searchParams.get('id') || '')), type = file && IMG_EXT[path.extname(file).slice(1).toLowerCase()];
     if (!type) { res.writeHead(404).end(); return; }
@@ -3235,7 +3461,7 @@ const server = http.createServer((req, res) => {
   // everything as it is now, the first message a page gets (the Mac's own addresses and PIN only for the Mac)
   const snapNow = (local) => {
     const lanOn = lanIsOn();
-    return { k: 'snap', lang: prefs.lang(), sessions: [...sessions.values()].map(pub), perms: [...pending.values()].map(permPub), feed, stats, local, todos, limits: limitsOut(), limitsNote: noteText(), ai: aiOut(), trophies: trophies.pub(),
+    return { k: 'snap', lang: prefs.lang(), sessions: [...sessions.values()].map(pub), perms: [...pending.values()].map(permPub), feed, stats, local, todos, limits: limitsOut(), limitsNote: noteText(), ai: aiOut(), trophies: trophies.pub(), marketing: marketing.getState(),
       lan: local && lanOn ? lanUrl() : null, lanBase: local && lanOn ? lanUrl(false) : null, pin: local ? currentPin() : null,
       ts: local && lanOn ? tsUrl() : null, tsHere: !!tsUrl(), phoneApprove: !!prefs.get('phoneApprove'), phoneTasks: !!prefs.get('phoneTasks'), lanFixed: local && lanFixed, build: BUILD, lift: liftService.pub() };
   };
@@ -3269,6 +3495,60 @@ const server = http.createServer((req, res) => {
     if (sent > since) { answer(); return; }
     timer = setTimeout(answer, 25_000); waiting.add(answer);
     req.on('close', () => { waiting.delete(answer); clearTimeout(timer); });
+    return;
+  }
+  if (url.pathname === '/api/marketing') {
+    json(res, 200, { ok: true, ...marketing.getState() });
+    return;
+  }
+  if (url.pathname === '/api/social/state') {
+    json(res, 200, { ok: true, ...marketing.getSocialState() });
+    return;
+  }
+  if (url.pathname === '/api/social/facebook/auth-url') {
+    if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ đăng nhập Facebook OAuth trực tiếp trên máy chủ.' }); return; }
+    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+    const origin = `${proto}://${req.headers.host || 'localhost:4310'}`;
+    const out = marketing.createFacebookAuthUrl({ origin, accountId: url.searchParams.get('accountId') || '' });
+    json(res, out.ok ? 200 : 400, out);
+    return;
+  }
+  if (url.pathname === '/api/social/facebook/callback') {
+    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+    const origin = `${proto}://${req.headers.host || 'localhost:4310'}`;
+    marketing.handleFacebookCallback({
+      code: url.searchParams.get('code') || '',
+      state: url.searchParams.get('state') || '',
+      error: url.searchParams.get('error') || '',
+      errorDescription: url.searchParams.get('error_description') || '',
+      origin,
+    }).then((out) => {
+      const esc = (s) => String(s || '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+      const payloadJson = JSON.stringify({
+        type: 'fb-oauth-done',
+        ok: !!out.ok,
+        error: out.error || '',
+        accountName: out.account?.name || '',
+        fanpageCount: out.fanpages?.length || 0,
+      }).replace(/</g, '\\u003c');
+      const title = out.ok ? 'Kết nối Facebook thành công' : 'Kết nối Facebook chưa hoàn tất';
+      const detail = out.ok
+        ? `Tài khoản ${esc(out.account?.name)} đã kết nối (${out.fanpages?.length || 0} Fanpage). Cửa sổ này sẽ tự đóng.`
+        : esc(out.error || 'Không thể hoàn tất OAuth.');
+      res.writeHead(out.csrfError ? 400 : 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(
+        `<!doctype html><html lang="vi"><meta charset="utf-8"><title>${title}</title>`
+        + `<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;padding:28px;text-align:center">`
+        + `<h2>${title}</h2><p>${detail}</p><p><a href="/" style="color:#60a5fa">Quay lại Văn phòng AI</a></p>`
+        + `<script>try{if(window.opener){window.opener.postMessage(${payloadJson},window.location.origin);setTimeout(()=>window.close(),900);}}catch{}</script>`
+        + `</body></html>`
+      );
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
+  if (url.pathname === '/api/marketing/file') {
+    marketing.readDeliverable(url.searchParams.get('id'), url.searchParams.get('dept'))
+      .then((out) => json(res, out.ok ? 200 : 404, out))
+      .catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
     return;
   }
   if (url.pathname === '/api/log') {
@@ -3602,6 +3882,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 server.listen(PORT, HOST, () => {
   syncLan();
   if (prefs.get('tunnel')) startTunnel(); else killStaleTunnel();
+  if (process.env.OFFICE_MARKETING !== '0') marketing.init();
   scanSessions();
   scanCleanups().catch(() => {});   // macOS paths; elsewhere there may be nothing to scan
   trackOwners();

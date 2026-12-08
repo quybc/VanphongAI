@@ -1,0 +1,28 @@
+{
+  "compressed_bytes": 108782472,
+  "compressed_sha256": "19e1fcb60b4880571346f19f09562040cc14a0f2eab881d895519d07960b748f",
+  "compression": "zlib",
+  "format": "marketing-brain-pack-shards",
+  "pack_bytes": 207671296,
+  "pack_sha256": "8524d587107f71325296e57204b625bcb14fb38f6c32689d18e50f186d8d56fb",
+  "part_bytes": 50331648,
+  "parts": [
+    {
+      "bytes": 50331648,
+      "name": "part-0000.bin",
+      "sha256": "270f1ed907788cd9a38571f539892aec52ec569deb27899b1989ffa3dc738618"
+    },
+    {
+      "bytes": 50331648,
+      "name": "part-0001.bin",
+      "sha256": "28b3abdbd9415ba4c2d60580db8ec04a78245e420e1b63bab55cddd203db9381"
+    },
+    {
+      "bytes": 8119176,
+      "name": "part-0002.bin",
+      "sha256": "644fe78d4064fcc9579a7db930a95a1d497a622dbcebb30c4e4ee09c64efb76e"
+    }
+  ],
+  "schema_version": 1,
+  "version": "2026.07.22.1"
+}

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Marketing Brain"
+  short_description: "Marketing library plus 10 expert workflows"
+  default_prompt: "Use $marketing-brain, select the best expert mode, retrieve relevant evidence, verify volatile facts, and produce a decision-ready marketing artifact."
+
+policy:
+  allow_implicit_invocation: true
