@@ -105,6 +105,8 @@ async function apiPost(path, body) {
 }
 
 const runMeterState = new Map();
+let directHistPage = 1;
+const DIRECT_HIST_PAGE_SIZE = 3;
 
 function paintRunMeter(box, entry, onOpenCal) {
   if (!box) return;
@@ -205,6 +207,7 @@ function pendingCount(divId = '') {
 }
 
 const SYS_NAV_ITEMS = [
+  { id: 'channels', icon: 'radio', label: 'Kênh đăng', fullTitle: 'Kết nối Fanpage & Make' },
   { id: 'data', icon: 'database', label: 'Kho dữ liệu', fullTitle: 'Kho dữ liệu chung' },
   { id: 'config', icon: 'gear', label: 'API AI', fullTitle: 'Cài đặt API AI' },
 ];
@@ -215,7 +218,6 @@ function getDivisionNavItems(divId = selectedDivision) {
     const c = list.find((x) => x.id === selectedCampaignId) || list[0] || null;
     const posts = mktState.social?.posts || [];
     const pendingPosts = posts.filter((p) => p.status === 'pending_approval' && (!c || p.campaignId === c.id)).length;
-    const chCount = (mktState.social?.fanpages || []).filter((fp) => fp.enabled && fp.hasToken).length;
     const schCount = (mktState.schedules || []).filter((s) => (s.division || 'marketing') === 'social-auto' && s.enabled).length;
     return [
       { id: 'autopost', icon: 'zap', label: 'Tự đăng', fullTitle: 'Tự đăng bài & Lịch định kỳ', badge: schCount },
@@ -224,7 +226,6 @@ function getDivisionNavItems(divId = selectedDivision) {
       { id: 'campaigns', icon: 'bot', label: 'Tiến độ AI', fullTitle: 'Tiến độ 7 AI' },
       { id: 'analytics', icon: 'chart', label: 'Hiệu quả', fullTitle: 'Báo cáo & Nhật ký' },
       { id: 'new', icon: 'plus', label: 'Giao việc', fullTitle: 'Giao việc mới' },
-      { id: 'channels', icon: 'radio', label: 'Kênh đăng', fullTitle: 'Kết nối Fanpage & Make', badge: chCount },
     ];
   }
   const pendMkt = pendingCount('marketing');
@@ -289,12 +290,14 @@ function renderRailNav() {
   }
 
   if (sysTabsEl) {
+    const chCount = (mktState.social?.fanpages || []).filter((fp) => fp.enabled && fp.hasToken).length;
     sysTabsEl.replaceChildren();
     for (const it of SYS_NAV_ITEMS) {
       sysTabsEl.append(mkRailButton({
         iconName: it.icon,
         label: it.label,
         active: tabNow === it.id,
+        badge: it.id === 'channels' ? chCount : 0,
         onClick: () => setTab(it.id),
       }));
     }
@@ -1235,7 +1238,11 @@ function renderSocialScheduleWizard({
   const promptBox = el('div', 'mkt-prompt-box');
   fPrompt.inp.placeholder = 'VD: Viết bài giới thiệu Lạp xưởng thịt heo 79k hoặc Xả kho cuối tuần, ngắn gọn kiểu Shop...';
   const charCnt = el('span', 'mkt-char-cnt', `${fPrompt.inp.value.length}/2000`);
-  const updateCounter = () => { charCnt.textContent = `${fPrompt.inp.value.length}/2000`; };
+  let syncRunNowLock = () => {};
+  const updateCounter = () => {
+    charCnt.textContent = `${fPrompt.inp.value.length}/2000`;
+    syncRunNowLock();
+  };
   promptBox.append(fPrompt.inp, charCnt);
 
   const helperRow = el('div', 'mkt-row');
@@ -1549,24 +1556,97 @@ function renderSocialScheduleWizard({
   form.append(c3);
 
   // Step 4: Schedule Timing, Fanpage & Submit
-  const c4 = mkWizCard(4, 'Lên lịch & xuất bản', 'Chọn Fanpage áp dụng, tần suất lặp lại và khung giờ tự động đăng');
+  const c4 = mkWizCard(4, 'Lên lịch & xuất bản', 'Tích chọn 1 hoặc nhiều Fanpage áp dụng, tần suất lặp lại và khung giờ tự động đăng');
   if (!hasSocialConn) {
-    const warn = el('div', 'mkt-banner mkt-banner--warn mkt-ic-inline');
-    warn.append(withIcon('lock', 'Kết nối Make Webhook hoặc Facebook ở tab Kênh đăng trước khi lưu lịch tự động.'));
+    const warn = el('div', 'mkt-banner mkt-banner--warn mkt-row');
+    const warnTxt = el('span', 'mkt-ic-inline');
+    warnTxt.append(withIcon('lock', 'Kết nối Make Webhook hoặc Facebook ở tab Kênh đăng trước khi lưu lịch tự động.'));
+    const goChan = el('button', 'btn btn--sm');
+    goChan.type = 'button';
+    goChan.append(withIcon('radio', 'Mở Kênh đăng →'));
+    goChan.addEventListener('click', () => setTab('channels'));
+    warn.append(warnTxt, goChan);
     c4.append(warn);
   }
-  const gPageAcc = el('div', 'mkt-grid2');
-  const gSchedule = el('div', 'mkt-grid2');
-  if (accounts.length && fSchAcc) {
-    gPageAcc.append(fSchAcc.wrap, fSchPage.wrap);
-    gSchedule.append(fTitle.wrap, fCad.wrap);
-    c4.append(gPageAcc, gSchedule, rowTiming);
-  } else {
-    gPageAcc.append(fSchPage.wrap, fTitle.wrap);
-    gSchedule.append(fCad.wrap, rowTiming);
-    c4.append(gPageAcc, gSchedule);
+
+  const defaultPage = validPages.find((p) => p.isDefault) || validPages[0];
+  const selectedPageIds = new Set(defaultPage ? [defaultPage.id] : []);
+  const pageField = el('div', 'mkt-field');
+  const pageHead = el('div', 'mkt-sched-head');
+  const pageCountLbl = el('label', null, '');
+  const syncPageCountLbl = () => {
+    pageCountLbl.textContent = validPages.length
+      ? `Fanpage áp dụng * (đã chọn ${selectedPageIds.size}/${validPages.length} Page)`
+      : 'Fanpage áp dụng * (chưa có Page nào)';
+  };
+  const pageHeadActs = el('div', 'mkt-row');
+  if (validPages.length > 1) {
+    const allBtn = el('button', 'btn btn--sm');
+    allBtn.type = 'button';
+    const syncAllBtnText = () => {
+      const allOn = selectedPageIds.size === validPages.length;
+      allBtn.textContent = allOn ? 'Bỏ chọn hết' : 'Chọn tất cả';
+    };
+    syncAllBtnText();
+    allBtn.addEventListener('click', () => {
+      const allOn = selectedPageIds.size === validPages.length;
+      selectedPageIds.clear();
+      if (!allOn) validPages.forEach((p) => selectedPageIds.add(p.id));
+      for (const box of pageGrid.querySelectorAll('.mkt-page-check')) {
+        const cb = box.querySelector('input[type="checkbox"]');
+        const on = selectedPageIds.has(box.dataset.id);
+        if (cb) cb.checked = on;
+        box.classList.toggle('is-on', on);
+      }
+      syncPageCountLbl();
+      syncAllBtnText();
+      syncRunNowLock();
+      setActiveStep(4);
+      updateLivePreview();
+    });
+    pageHeadActs.append(allBtn);
   }
-  for (const inp of [fTitle.inp, fCad.sel, fTime.inp, fWeek.sel, fHours.inp, fSchPage.sel]) {
+  const managePagesBtn = el('button', 'btn btn--sm');
+  managePagesBtn.type = 'button';
+  managePagesBtn.append(withIcon('radio', 'Thêm / Quản lý Page'));
+  managePagesBtn.addEventListener('click', () => setTab('channels'));
+  pageHeadActs.append(managePagesBtn);
+  pageHead.append(pageCountLbl, pageHeadActs);
+
+  const pageGrid = el('div', 'mkt-page-picker');
+  for (const fp of validPages) {
+    const on = selectedPageIds.has(fp.id);
+    const lbl = el('label', `mkt-page-check${on ? ' is-on' : ''}`);
+    lbl.dataset.id = fp.id;
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = on;
+    cb.addEventListener('change', () => {
+      if (cb.checked) selectedPageIds.add(fp.id);
+      else selectedPageIds.delete(fp.id);
+      lbl.classList.toggle('is-on', cb.checked);
+      if (fSchPage?.sel) fSchPage.sel.value = [...selectedPageIds][0] || '';
+      syncPageCountLbl();
+      syncRunNowLock();
+      setActiveStep(4);
+      updateLivePreview();
+    });
+    const nameEl = el('span', 'mkt-page-name', fp.name);
+    const platEl = el('span', 'mkt-code', fp.platform);
+    lbl.append(cb, nameEl, platEl);
+    pageGrid.append(lbl);
+  }
+  syncPageCountLbl();
+  pageField.append(pageHead, pageGrid);
+
+  const gSchedule = el('div', 'mkt-grid2');
+  gSchedule.append(fTitle.wrap, fCad.wrap);
+  if (accounts.length && fSchAcc) {
+    c4.append(fSchAcc.wrap, pageField, gSchedule, rowTiming);
+  } else {
+    c4.append(pageField, gSchedule, rowTiming);
+  }
+  for (const inp of [fTitle.inp, fCad.sel, fTime.inp, fWeek.sel, fHours.inp]) {
     inp.addEventListener('focus', () => setActiveStep(4));
   }
   form.append(c4);
@@ -1580,8 +1660,25 @@ function renderSocialScheduleWizard({
   const rightActs = el('div', 'mkt-row');
   const runNowBtn = el('button', 'btn btn--confirm');
   runNowBtn.type = 'button';
-  runNowBtn.disabled = !hasSocialConn;
-  runNowBtn.append(withIcon(hasSocialConn ? 'play' : 'lock', 'Chạy ngay bây giờ'));
+
+  syncRunNowLock = () => {
+    const hasContent = Boolean(fPrompt.inp.value.trim());
+    const hasPages = selectedPageIds.size > 0;
+    const canRun = hasSocialConn && hasPages && hasContent;
+    runNowBtn.disabled = !canRun;
+    runNowBtn.title = !hasSocialConn
+      ? 'Kết nối Fanpage trước'
+      : !hasPages
+        ? 'Tích chọn ít nhất 1 Fanpage'
+        : !hasContent
+          ? 'Nhập nội dung hoặc chọn mẫu AI ở Bước 2 để mở khóa'
+          : 'Chạy và đăng bài ngay';
+    runNowBtn.replaceChildren(withIcon(
+      canRun ? 'play' : 'lock',
+      canRun ? 'Chạy ngay bây giờ' : (!hasContent ? 'Nhập nội dung để chạy' : 'Chạy ngay bây giờ'),
+    ));
+  };
+  syncRunNowLock();
 
   const saveBtn = el('button', 'btn btn--wiz-primary');
   saveBtn.type = 'submit';
@@ -1610,7 +1707,7 @@ function renderSocialScheduleWizard({
       payload: {
         division: div.id,
         accountId: fSchAcc?.sel.value || '',
-        fanpageIds: fSchPage?.sel.value ? [fSchPage.sel.value] : [],
+        fanpageIds: [...selectedPageIds],
         postStyle: curPostStyle,
         bgColor: curPostStyle === 'color_comments' ? curBgColor : '',
         seedComments,
@@ -1650,6 +1747,12 @@ function renderSocialScheduleWizard({
 
   runNowBtn.addEventListener('click', async () => {
     if (!hasSocialConn) { toast('Vui lòng kết nối Facebook và chọn ít nhất 1 Fanpage hợp lệ trước.'); return; }
+    if (!selectedPageIds.size) { toast('Vui lòng tích chọn ít nhất 1 Fanpage để đăng.'); return; }
+    if (!fPrompt.inp.value.trim()) {
+      toast('Vui lòng nhập nội dung hoặc chọn mẫu bài viết ở Bước 2 trước khi chạy.');
+      setActiveStep(2, true);
+      return;
+    }
     runNowBtn.disabled = true;
     saveBtn.disabled = true;
     runNowBtn.replaceChildren(withIcon('clock', 'Đang chạy…'));
@@ -1664,9 +1767,8 @@ function renderSocialScheduleWizard({
       }),
       () => setTab('calendar'),
     );
-    runNowBtn.disabled = false;
     saveBtn.disabled = !hasSocialConn;
-    runNowBtn.replaceChildren(withIcon('play', 'Chạy ngay bây giờ'));
+    syncRunNowLock();
     if (r?.campaign?.id) selectedCampaignId = r.campaign.id;
     await loadState();
     toast(r?.ok ? `Thành công 100% — đã gửi ${r.publishedCount || 1} bài qua Make / Facebook!` : (r?.error || 'Chưa đăng được bài — xem chi tiết ở Lịch đăng.'));
@@ -1675,13 +1777,15 @@ function renderSocialScheduleWizard({
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!hasSocialConn) { toast('Vui lòng kết nối Facebook và chọn ít nhất 1 Fanpage hợp lệ trước.'); return; }
+    if (!selectedPageIds.size) { toast('Vui lòng tích chọn ít nhất 1 Fanpage để lưu lịch.'); return; }
     saveBtn.disabled = true;
     const { payload } = collectWizardPayload();
     const r = await apiPost('/api/marketing/schedule', payload);
     saveBtn.disabled = false;
     if (!r?.ok) { toast(r?.error || 'Không tạo được lịch định kỳ'); return; }
-    toast('Đã lưu lịch định kỳ!');
+    toast('Đã lưu lịch định kỳ! Đang chuyển sang Lịch đăng…');
     await loadState();
+    setTab('calendar');
   });
 
   updateLivePreview();
@@ -1872,6 +1976,99 @@ function renderScheduleModeCard(depts, div) {
     listCard.append(list);
   }
   frag.append(listCard);
+
+  if (isSocialAuto) {
+    const directPosts = (mktState.social?.posts || [])
+      .filter((p) => String(p.campaignId || '').includes('-direct-') || p.status === 'published' || p.status === 'failed')
+      .slice()
+      .sort((a, b) => Number(b.publishedAt || b.updatedAt || b.createdAt || 0) - Number(a.publishedAt || a.updatedAt || a.createdAt || 0));
+    const histCard = el('div', 'mkt-card');
+    const histHead = el('div', 'mkt-sched-head');
+    const histTitle = el('h3', 'mkt-title mkt-title-ic');
+    histTitle.append(withIcon('clock', `Lịch sử chạy thử ngay (${directPosts.length})`));
+    const goCalBtn = el('button', 'btn btn--sm');
+    goCalBtn.type = 'button';
+    goCalBtn.append(withIcon('calendar', 'Mở Lịch đăng →'));
+    goCalBtn.addEventListener('click', () => setTab('calendar'));
+    histHead.append(histTitle, goCalBtn);
+    histCard.append(histHead);
+
+    if (!directPosts.length) {
+      histCard.append(el('p', 'mkt-muted', 'Chưa có lượt chạy thử nào. Bấm "Chạy ngay bây giờ" ở bước 4 để test và xem kết quả ngay tại đây.'));
+    } else {
+      const hList = el('div', 'mkt-sched-list');
+      const pager = el('div', 'mkt-pager');
+      const totalPages = Math.max(1, Math.ceil(directPosts.length / DIRECT_HIST_PAGE_SIZE));
+      if (directHistPage > totalPages) directHistPage = totalPages;
+      if (directHistPage < 1) directHistPage = 1;
+
+      const renderHistPage = () => {
+        const start = (directHistPage - 1) * DIRECT_HIST_PAGE_SIZE;
+        const pageItems = directPosts.slice(start, start + DIRECT_HIST_PAGE_SIZE);
+        hList.replaceChildren();
+        for (const p of pageItems) {
+          const item = el('div', 'mkt-sched');
+          const head = el('div', 'mkt-sched-head');
+          const right = el('div', 'mkt-row');
+          const stMeta = SCHEDULE_POST_STYLES.find((x) => x.id === (p.postStyle || 'photo'));
+          if (stMeta) {
+            const stTag = el('span', 'mkt-code mkt-ic-inline');
+            stTag.append(withIcon(stMeta.icon, stMeta.label));
+            right.append(stTag);
+          }
+          if (p.comments?.length) {
+            const cmtTag = el('span', 'mkt-code mkt-ic-inline');
+            cmtTag.append(withIcon('chat', `Rải ${p.comments.length} cmt`));
+            right.append(cmtTag);
+          }
+          const ok = p.status === 'published';
+          const fail = p.status === 'failed';
+          const statusTxt = ok ? 'Thành công' : fail ? 'Thất bại' : p.status === 'publishing' ? 'Đang chạy' : 'Đã lên lịch';
+          right.append(el('span', `mkt-pill ${ok ? 'is-ok' : fail ? 'is-warn' : ''}`, statusTxt));
+          head.append(el('strong', null, p.title || 'Bài chạy ngay'), right);
+
+          const ts = Number(p.publishedAt || p.updatedAt || p.createdAt || 0);
+          const timeStr = ts ? new Date(ts).toLocaleString('vi-VN') : '';
+          const fpName = p.fanpageName || (mktState.social?.fanpages || []).find((f) => f.id === p.fanpageId)?.name || 'Kênh đăng';
+          const meta = el('div', 'mkt-muted', [fpName, timeStr].filter(Boolean).join(' · '));
+          const bodyPreview = String(p.body || '').replace(/\s+/g, ' ').trim();
+          const desc = el('div', 'mkt-path', bodyPreview.length > 140 ? `${bodyPreview.slice(0, 140)}…` : bodyPreview);
+
+          item.append(head, meta, desc);
+          if (fail && p.lastError) {
+            item.append(el('div', 'mkt-banner mkt-banner--warn', `Lỗi: ${p.lastError}`));
+          }
+          hList.append(item);
+        }
+
+        pager.hidden = totalPages <= 1;
+        if (totalPages > 1) {
+          const prevBtn = el('button', 'btn btn--sm');
+          prevBtn.type = 'button';
+          prevBtn.disabled = directHistPage <= 1;
+          prevBtn.append(withIcon('back', 'Trước'));
+          prevBtn.addEventListener('click', () => {
+            if (directHistPage > 1) { directHistPage -= 1; renderHistPage(); }
+          });
+
+          const info = el('span', 'mkt-pager-info', `Trang ${directHistPage} / ${totalPages} (${directPosts.length} lượt)`);
+
+          const nextBtn = el('button', 'btn btn--sm');
+          nextBtn.type = 'button';
+          nextBtn.disabled = directHistPage >= totalPages;
+          nextBtn.append(withIcon('chevron', 'Sau'));
+          nextBtn.addEventListener('click', () => {
+            if (directHistPage < totalPages) { directHistPage += 1; renderHistPage(); }
+          });
+          pager.replaceChildren(prevBtn, info, nextBtn);
+        }
+      };
+
+      renderHistPage();
+      histCard.append(hList, pager);
+    }
+    frag.append(histCard);
+  }
   return frag;
 }
 
@@ -1893,7 +2090,7 @@ function renderChannelsTab() {
     toast,
     loadState,
   });
-  frag.append(renderFanpageManager({ social, apiPost, toast, loadState, oauthNode: oauthCard }));
+  frag.append(renderFanpageManager({ social, apiGet, apiPost, toast, loadState, oauthNode: oauthCard }));
   return frag;
 }
 

@@ -1373,7 +1373,7 @@ export function renderCalendarAndQueue({ campaign, social, apiPost, toast, loadS
 }
 
 /** Multi-Fanpage Manager: credentials, roles/permissions, and per-Fanpage schedules. */
-export function renderFanpageManager({ social, apiPost, toast, loadState, oauthNode = null }) {
+export function renderFanpageManager({ social, apiGet, apiPost, toast, loadState, oauthNode = null }) {
   const frag = document.createDocumentFragment();
   const fanpages = social?.fanpages || [];
   const split = el('div', 'mkt-split mkt-split--even');
@@ -1438,12 +1438,68 @@ export function renderFanpageManager({ social, apiPost, toast, loadState, oauthN
   const actRow = el('div', 'mkt-row');
   actRow.append(submitBtn, cancelEditBtn);
 
+  const fMetaId = mkInput('fp-meta-id', 'App ID *', 'text', social?.metaApp?.appId || '', 'Ví dụ: 1831358484581036');
+  const fMetaSecret = mkInput(
+    'fp-meta-sec',
+    'Khóa bí mật (App Secret) *',
+    'password',
+    '',
+    social?.metaApp?.hasAppSecret ? `Đã lưu (${social.metaApp.appSecretMasked})` : 'Nhập Khóa bí mật từ Meta Developers'
+  );
+  const metaCheckStatus = el('div', 'mkt-banner');
+  metaCheckStatus.hidden = true;
+  const metaSaveBtn = el('button', 'btn btn--confirm');
+  metaSaveBtn.type = 'button';
+  metaSaveBtn.append(withIcon('check', 'Kiểm tra & Thêm Meta App'));
+  const metaLoginBtn = el('button', 'btn btn--primary');
+  metaLoginBtn.type = 'button';
+  metaLoginBtn.append(withIcon('key', 'Đăng nhập Facebook lấy Page'));
+  metaLoginBtn.hidden = !social?.metaApp?.configured;
+  metaLoginBtn.addEventListener('click', async () => {
+    const r = await apiGet('/api/social/facebook/auth-url');
+    if (!r?.ok || !r.url) { toast(r?.error || 'Hãy lưu App ID & Khóa bí mật trước.'); return; }
+    const popup = window.open(r.url, 'fb-oauth-popup', 'width=560,height=680');
+    if (!popup) { toast('Trình duyệt chặn popup. Hãy cho phép popup rồi bấm lại.'); return; }
+    const onMsg = async (ev) => {
+      if (ev.origin !== window.location.origin || ev.data?.type !== 'fb-oauth-done') return;
+      window.removeEventListener('message', onMsg);
+      if (ev.data.ok) toast(`Bạn đã thêm thành công ${ev.data.fanpageCount || 0} Fanpage!`);
+      else toast(ev.data.error || 'Đăng nhập Facebook thất bại.');
+      await loadState();
+    };
+    window.addEventListener('message', onMsg);
+  });
+  metaSaveBtn.addEventListener('click', async () => {
+    metaSaveBtn.disabled = true;
+    metaSaveBtn.replaceChildren(withIcon('clock', 'Đang kiểm tra với Facebook…'));
+    metaCheckStatus.hidden = true;
+    const payload = { appId: fMetaId.inp.value.trim() };
+    if (fMetaSecret.inp.value.trim()) payload.appSecret = fMetaSecret.inp.value.trim();
+    const r = await apiPost('/api/social/facebook/app', payload);
+    metaSaveBtn.disabled = false;
+    metaSaveBtn.replaceChildren(withIcon('check', 'Kiểm tra & Thêm Meta App'));
+    metaCheckStatus.hidden = false;
+    metaCheckStatus.className = `mkt-banner ${r?.ok ? 'mkt-banner--ok' : 'mkt-banner--warn'}`;
+    metaCheckStatus.replaceChildren(withIcon(r?.ok ? 'check' : 'alert', r?.ok
+      ? (r.message || 'Bạn đã thêm thành công!')
+      : (r?.error || 'Thất bại — App ID hoặc Khóa bí mật không đúng.')));
+    if (r?.ok) {
+      metaLoginBtn.hidden = false;
+      toast('Bạn đã thêm thành công!');
+      await loadState();
+    } else {
+      toast(r?.error || 'Thất bại — kiểm tra lại App ID & Khóa bí mật.');
+    }
+  });
+
   function syncMgrUI(nextMode) {
     mgrMode = nextMode;
     btnHookMode.classList.toggle('is-on', mgrMode === 'webhook');
     btnDirectMode.classList.toggle('is-on', mgrMode === 'direct');
     mainSlot.replaceChildren();
     advBody.replaceChildren();
+    actRow.hidden = false;
+    advBox.hidden = false;
 
     if (mgrMode === 'webhook') {
       fPlat.sel.value = 'webhook';
@@ -1454,14 +1510,39 @@ export function renderFanpageManager({ social, apiPost, toast, loadState, oauthN
       const gHookMeta = el('div', 'mkt-grid2'); gHookMeta.append(fPageId.wrap, fRole.wrap);
       mainSlot.append(fHook.wrap, fName.wrap, gHookMeta);
       advBody.append(fAcc.wrap, fTone.wrap, gDaysTime, fAutoLbl);
+      if (actRow.parentElement && actRow.parentElement !== form) form.append(actRow);
     } else {
       if (fPlat.sel.value === 'webhook') fPlat.sel.value = 'facebook';
+      const cbUri = `${window.location.origin}/api/social/facebook/callback`;
+      const uriHint = el('div', 'mkt-uri-box');
+      const cpBtn = el('button', 'btn btn--sm');
+      cpBtn.type = 'button';
+      cpBtn.append(withIcon('copy', 'Copy URI'));
+      cpBtn.addEventListener('click', () => navigator.clipboard?.writeText(cbUri).then(() => toast('Đã copy Redirect URI'), () => {}));
+      uriHint.append(el('code', null, cbUri), cpBtn);
+
+      const metaActRow = el('div', 'mkt-row');
+      metaActRow.append(metaSaveBtn, metaLoginBtn);
+
+      const manualTokBox = el('details', 'mkt-adv-box');
+      const manualSum = el('summary', null, 'Hoặc dán Page Access Token trực tiếp (nâng cao)');
+      const manualBody = el('div', 'mkt-adv-body');
       fName.wrap.querySelector('label').textContent = 'Tên Fanpage / Kênh *';
       fName.inp.placeholder = 'Ví dụ: Shop Gia Dụng Chính Hãng (Page 1)';
       fPageId.wrap.querySelector('label').textContent = 'Page ID / User ID chính thức';
       fHook.wrap.querySelector('label').textContent = 'Webhook URL dự phòng (tuỳ chọn)';
-      mainSlot.append(fName.wrap, gPlatRole, gPidAcc, fTok.wrap);
-      advBody.append(fHook.wrap, fTone.wrap, gDaysTime, fAutoLbl);
+      manualBody.append(fName.wrap, gPlatRole, gPidAcc, fTok.wrap, actRow);
+      manualTokBox.append(manualSum, manualBody);
+
+      advBox.hidden = true;
+      mainSlot.append(
+        fMetaId.wrap,
+        fMetaSecret.wrap,
+        uriHint,
+        metaActRow,
+        metaCheckStatus,
+        manualTokBox,
+      );
     }
   }
 

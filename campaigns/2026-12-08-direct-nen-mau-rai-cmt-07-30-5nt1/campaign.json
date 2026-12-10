@@ -1,0 +1,45 @@
+{
+  "id": "2026-12-08-direct-nen-mau-rai-cmt-07-30-5nt1",
+  "kind": "direct",
+  "division": "social-auto",
+  "title": "⚡ Nền màu + Rải cmt (07:30)",
+  "product": "Nền màu + Rải cmt (07:30)",
+  "accountId": "",
+  "fanpageIds": [
+    "fp-mxeamnqr-a143"
+  ],
+  "postingMode": "immediate_after_approve",
+  "postStyle": "color_comments",
+  "bgColor": "#D80027",
+  "seedComments": true,
+  "commentLink": "",
+  "commentProducts": [
+    {
+      "name": "Lạp xưởng thịt heo",
+      "price": "79.000",
+      "unit": "1 phần",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": ""
+    },
+    {
+      "name": "Túi thơm lavender",
+      "price": "19.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": ""
+    },
+    {
+      "name": "Gối công thái học",
+      "price": "75.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": ""
+    }
+  ],
+  "seoKeywords": "xả lỗ kho ăn tết sớm",
+  "mediaSpec": "",
+  "approvalMode": "manual",
+  "createdAt": 1796719084197,
+  "dir": "campaigns/2026-12-08-direct-nen-mau-rai-cmt-07-30-5nt1",
+  "departments": {}
+}

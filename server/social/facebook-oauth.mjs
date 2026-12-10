@@ -5,6 +5,7 @@ export const META_REQUIRED_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
   'pages_manage_posts',
+  'pages_manage_engagement',
   'read_insights',
 ];
 
@@ -12,6 +13,7 @@ export const META_SCOPE_DESCRIPTIONS = [
   { scope: 'pages_show_list', desc: 'Đọc danh sách Fanpage mà tài khoản quản lý' },
   { scope: 'pages_read_engagement', desc: 'Đọc thông tin cơ bản & tương tác của Fanpage' },
   { scope: 'pages_manage_posts', desc: 'Đăng bài viết / ảnh hợp lệ lên Fanpage được chọn' },
+  { scope: 'pages_manage_engagement', desc: 'Tạo & rải bình luận tự động dưới bài viết Fanpage' },
   { scope: 'read_insights', desc: 'Đọc dữ liệu thống kê lượt xem, tiếp cận cho Analytics AI' },
 ];
 

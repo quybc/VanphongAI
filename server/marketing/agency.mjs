@@ -8,6 +8,7 @@ import { buildDeptSkillsContext, listMarketingSkills } from './skills.mjs';
 import { createCompanyDataStore } from './company-data.mjs';
 import { createSocialStore } from '../social/store.mjs';
 import { dispatchToOfficialApi, fetchOfficialMetrics, retryBackoffMs } from '../social/publisher.mjs';
+import { renderColorCardPng } from '../social/color-card.mjs';
 import { buildSocialPostsFromDeliverables, computeFanpageSlots, extractProductCatalog } from '../social/parser.mjs';
 import { createFacebookOAuthManager, META_REQUIRED_SCOPES, META_SCOPE_DESCRIPTIONS } from '../social/facebook-oauth.mjs';
 
@@ -1251,7 +1252,15 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     broadcastCampaigns();
 
     try {
-      const res = await dispatchToOfficialApi({ post, fanpage });
+      let postToSend = post;
+      const useCardRender = post.postStyle === 'color_comments'
+        && !(post.mediaUrls && post.mediaUrls.length)
+        && ((fanpage?.platform === 'facebook' && !fanpage?.webhook_url && !process.env.OFFICE_FB_GRAPH_BASE) || Boolean(process.env.OFFICE_PUBLIC_URL));
+      if (useCardRender) {
+        const cardUrl = await renderColorCardPng({ rootDir, postId: post.id, text: post.body, bgColor: post.bgColor });
+        if (cardUrl) postToSend = { ...post, body: '', hashtags: '', mediaUrls: [cardUrl] };
+      }
+      const res = await dispatchToOfficialApi({ post: postToSend, fanpage, rootDir });
       const updated = store.markPublished(post.id, res, actor);
       broadcastCampaigns();
       completeAnalyticsAndCeoReport(post.campaignId).catch(() => {});
@@ -1518,6 +1527,40 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       const r = ensureSocialStore().saveMetaAppConfig(input, { rootDir });
       if (r.ok) broadcastCampaigns();
       return { ...r, social: getSocialState() };
+    },
+    verifyAndSaveMetaApp: async (input = {}) => {
+      const appId = String(input?.appId || '').trim();
+      const store = ensureSocialStore();
+      const existing = store.getMetaAppConfigSecret({ rootDir });
+      const appSecret = String(input?.appSecret || existing?.appSecret || '').trim();
+      if (!appId || !appSecret) {
+        return { ok: false, error: 'Thất bại — vui lòng nhập đầy đủ cả App ID và Khóa bí mật (App Secret).' };
+      }
+      if (input?.verify !== false && !process.env.OFFICE_FB_GRAPH_BASE) {
+        try {
+          const checkUrl = `https://graph.facebook.com/oauth/access_token?${new URLSearchParams({
+            client_id: appId,
+            client_secret: appSecret,
+            grant_type: 'client_credentials',
+          })}`;
+          const res = await fetch(checkUrl, { signal: AbortSignal.timeout(10_000) });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.access_token) {
+            const detail = data?.error?.message ? ` (${data.error.message})` : '';
+            return { ok: false, error: `Thất bại — App ID hoặc Khóa bí mật không đúng${detail}.` };
+          }
+        } catch {
+          return { ok: false, error: 'Thất bại — không kết nối được tới Facebook để kiểm tra App ID & Khóa bí mật.' };
+        }
+      }
+      const r = store.saveMetaAppConfig({ ...input, appId, appSecret }, { rootDir });
+      if (r.ok) broadcastCampaigns();
+      return {
+        ...r,
+        verified: true,
+        message: 'Bạn đã thêm thành công! Bấm "Đăng nhập Facebook" bên dưới để lấy danh sách Page.',
+        social: getSocialState(),
+      };
     },
     createFacebookAuthUrl: ({ origin = '', accountId = '' } = {}) => {
       ensureSocialStore();

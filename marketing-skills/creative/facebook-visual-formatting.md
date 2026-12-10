@@ -12,14 +12,14 @@ Posts on Facebook mobile feeds are skimmed in under 2 seconds. Flat 1-paragraph 
 1. **Hook (Dòng 1 — Bắt mắt ngay lập tức):**
    - 1 câu ngắn (tối đa ~12–16 từ) đánh vào cảm xúc, cơn thèm, sự tiện lợi hoặc vấn đề khách hàng hay gặp.
    - Mở đầu bằng 1 emoji nổi bật (`🔥`, `✨`, `⚡`, `😍`, `📦`).
-   - **Xuống 2 dòng (`\n\n`)** sau Hook để tạo khoảng thở.
+   - **Chỉ xuống 1 dòng (`\n`)** sau Hook, **KHÔNG chèn dòng trống (`\n\n`)**.
 
 2. **Thân bài dạng Bullet (2–3 dòng ngắn, mỗi ý 1 dòng riêng):**
    - Dùng icon đầu dòng gọn mắt (`✅`, `🔹`, `💰`) thay cho văn xuôi dài dòng:
      - `✅` Điểm ngon / chất liệu / công dụng nổi bật nhất của sản phẩm.
      - `✅` Cách dùng nhanh / cam kết hàng thật / điểm khiến khách yên tâm.
      - `💰 Giá cực mềm: <giá đúng Kho SP>` *(luôn tách rõ giá + đơn vị)*.
-   - **Xuống 2 dòng (`\n\n`)** trước CTA.
+   - **Chỉ xuống 1 dòng (`\n`)** trước CTA, **KHÔNG chèn dòng trống (`\n\n`)**.
 
 3. **CTA chốt đơn (1 dòng riêng):**
    - Gọn, thân thiện, gợi hành động ngay:

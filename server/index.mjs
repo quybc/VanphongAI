@@ -1246,6 +1246,10 @@ function hostAllowed(req) {
   const h = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
   if (req.viaTunnel) return h === tunnel.host || h === '127.0.0.1';   // (the tunnel's own name, or its listener as cloudflared calls it)
   if (['localhost', '127.0.0.1', '::1', `${os.hostname().toLowerCase()}`, `${os.hostname().toLowerCase().replace(/\.local$/, '')}.local`].includes(h)) return true;
+  const pubRaw = String(process.env.OFFICE_PUBLIC_URL || '').trim();
+  if (pubRaw) {
+    try { if (h === new URL(pubRaw).hostname.toLowerCase()) return true; } catch { /* ignore invalid OFFICE_PUBLIC_URL */ }
+  }
   return Object.values(os.networkInterfaces()).flat().some((n) => n && n.address === h);
 }
 function readJson(req, max = 64_000) {
@@ -3324,7 +3328,7 @@ const server = http.createServer((req, res) => {
     readJson(req).then(async (b) => {
       if (url.pathname === '/api/social/facebook/app') {
         if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ cấu hình Meta App Secret trực tiếp trên máy chủ.' }); return; }
-        const out = marketing.saveMetaApp(b || {});
+        const out = await marketing.verifyAndSaveMetaApp(b || {});
         json(res, out.ok ? 200 : 400, out);
         return;
       }
@@ -3424,6 +3428,18 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/_next/') || url.pathname.startsWith('/assets/') || PAGE_FILES.has(url.pathname) || (DEV && url.pathname.startsWith('/__nextjs'))) { nextHandle(req, res); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
   if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
+  // Public product media endpoint so Make.com / Facebook Graph API can fetch product photos via tunnel without exposing private APIs.
+  if (url.pathname === '/api/marketing/data/image') {
+    const file = marketing.resolveProductImageFile(String(url.searchParams.get('file') || ''));
+    const type = file && IMG_EXT[path.extname(file).slice(1).toLowerCase()];
+    if (!type) { res.writeHead(404).end(); return; }
+    fsp.stat(file).then((st) => {
+      if (!st.isFile() || st.size > 10e6) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    }).catch(() => { res.writeHead(404).end(); });
+    return;
+  }
   if (!authorized(req, url)) {
     if (url.pathname === '/' || url.pathname === '/index.html') res.writeHead(303, { Location: '/pin' }).end();
     else json(res, 401, { ok: false, message: tr('server.pin.needed') });
@@ -3437,17 +3453,6 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/quick') { let list = null; try { list = JSON.parse(fs.readFileSync(QUICK_FILE, 'utf8')); } catch { /* the page's own until you change them */ } json(res, 200, { ok: true, list }); return; }
   if (url.pathname === '/api/claude-version') { json(res, 200, { ok: true, ...claudeVersion.get() }); return; }   // (a new one: someone goes to Thế Giới Di Động, outings.js)
   if (url.pathname === '/api/push') { json(res, 200, { ok: true, key: push.publicKey, count: push.count(), on: push.has(String(url.searchParams.get('endpoint') || '')) }); return; }
-  if (url.pathname === '/api/marketing/data/image') {
-    const file = marketing.resolveProductImageFile(String(url.searchParams.get('file') || ''));
-    const type = file && IMG_EXT[path.extname(file).slice(1).toLowerCase()];
-    if (!type) { res.writeHead(404).end(); return; }
-    fsp.stat(file).then((st) => {
-      if (!st.isFile() || st.size > 10e6) { res.writeHead(404).end(); return; }
-      res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
-      fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
-    }).catch(() => { res.writeHead(404).end(); });
-    return;
-  }
   if (url.pathname === '/api/image') {   // (sandboxed and never sniffed: an SVG can't run anything opened on its own)
     const file = images.get(String(url.searchParams.get('id') || '')), type = file && IMG_EXT[path.extname(file).slice(1).toLowerCase()];
     if (!type) { res.writeHead(404).end(); return; }

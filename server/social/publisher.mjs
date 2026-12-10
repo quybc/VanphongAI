@@ -1,4 +1,6 @@
 // Official Social API Publisher & Metrics Connector (Facebook Graph API, Instagram, Threads, TikTok, Signed Webhook).
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { normalizePostComments, PUBLISH_ROLES } from './store.mjs';
 
 const FB_PERM_CODES = new Set([10, 102, 190, 200, 368]);
@@ -48,8 +50,36 @@ async function fetchJson(url, opts = {}, timeoutMs = 25_000) {
   return data || {};
 }
 
+function toPublicMediaUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  const base = String(process.env.OFFICE_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  if (!base || !s.startsWith('/')) return '';
+  return `${base}${encodeURI(s)}`;
+}
+
+async function readLocalMediaFile(rawUrl, rootDir) {
+  const s = String(rawUrl || '').trim();
+  if (!s.startsWith('/api/marketing/data/image')) return null;
+  try {
+    const u = new URL(s, 'http://localhost');
+    const file = path.basename(String(u.searchParams.get('file') || ''));
+    if (!file) return null;
+    const baseDir = path.resolve(rootDir || process.cwd(), 'company-data', 'media');
+    const full = path.resolve(baseDir, file);
+    if (!full.startsWith(baseDir + path.sep)) return null;
+    const buf = await fsp.readFile(full);
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+    return { buf, fileName: file, mime };
+  } catch {
+    return null;
+  }
+}
+
 /** Publishes a post to the configured Official Platform API (or Webhook bridge) with idempotency key. */
-export async function dispatchToOfficialApi({ post, fanpage }) {
+export async function dispatchToOfficialApi({ post, fanpage, rootDir = '' }) {
   if (!fanpage) {
     const err = new Error('Chưa gắn Fanpage hợp lệ cho bài đăng này.');
     err.permanent = true;
@@ -67,12 +97,19 @@ export async function dispatchToOfficialApi({ post, fanpage }) {
   }
 
   const message = buildPostMessage(post);
-  const firstImage = Array.isArray(post.mediaUrls) ? (post.mediaUrls.find((u) => /^https?:\/\//i.test(String(u || ''))) || '') : '';
+  const publicMediaUrls = Array.isArray(post.mediaUrls)
+    ? post.mediaUrls.map((u) => toPublicMediaUrl(u) || String(u || '')).filter(Boolean)
+    : [];
+  const firstImage = Array.isArray(post.mediaUrls)
+    ? (post.mediaUrls.map((u) => toPublicMediaUrl(u)).find(Boolean) || '')
+    : '';
   const platform = String(fanpage.platform || post.platform || '').toLowerCase();
-  const comments = normalizePostComments(post.comments).map((c, idx) => ({
+  const rawComments = normalizePostComments(post.comments);
+  const comments = rawComments.map((c, idx) => ({
     index: idx + 1,
     text: c.text,
-    imageUrl: /^https?:\/\//i.test(c.imageUrl) ? c.imageUrl : '',
+    imageUrl: toPublicMediaUrl(c.imageUrl),
+    rawImageUrl: c.imageUrl,
   }));
   const postStyle = post.postStyle || (comments.length ? 'color_comments' : firstImage ? 'photo' : 'text');
 
@@ -107,8 +144,8 @@ export async function dispatchToOfficialApi({ post, fanpage }) {
         bgColor: post.bgColor || '',
         imageUrl: firstImage,
         hasImage: Boolean(firstImage),
-        mediaUrls: post.mediaUrls,
-        comments,
+        mediaUrls: publicMediaUrls,
+        comments: comments.map(({ index, text, imageUrl }) => ({ index, text, imageUrl })),
         commentCount: comments.length,
         scheduledAt: post.scheduledAt,
       }),
@@ -130,8 +167,20 @@ export async function dispatchToOfficialApi({ post, fanpage }) {
       throw err;
     }
     const base = graphBase(fanpage);
+    const rawFirstMedia = Array.isArray(post.mediaUrls) ? String(post.mediaUrls[0] || '').trim() : '';
+    const localMedia = await readLocalMediaFile(rawFirstMedia, rootDir);
     let pid = '';
-    if (firstImage) {
+    if (localMedia) {
+      const form = new FormData();
+      form.append('source', new Blob([localMedia.buf], { type: localMedia.mime }), localMedia.fileName);
+      if (message) form.append('caption', message);
+      form.append('access_token', fanpage.access_token);
+      const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
+        method: 'POST',
+        body: form,
+      });
+      pid = String(res.post_id || res.id || '');
+    } else if (firstImage) {
       const body = new URLSearchParams({
         url: firstImage,
         caption: message,
@@ -157,16 +206,28 @@ export async function dispatchToOfficialApi({ post, fanpage }) {
     // Sequentially publish product comments under the created Facebook post when provided.
     if (pid && comments.length) {
       for (const c of comments) {
-        if (!c.text && !c.imageUrl) continue;
-        const cParams = new URLSearchParams({ access_token: fanpage.access_token });
-        if (c.text) cParams.set('message', c.text);
-        if (c.imageUrl) cParams.set('attachment_url', c.imageUrl);
+        if (!c.text && !c.imageUrl && !c.rawImageUrl) continue;
         try {
-          await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: cParams,
-          });
+          const localCmt = await readLocalMediaFile(c.rawImageUrl, rootDir);
+          if (localCmt) {
+            const cForm = new FormData();
+            cForm.append('source', new Blob([localCmt.buf], { type: localCmt.mime }), localCmt.fileName);
+            if (c.text) cForm.append('message', c.text);
+            cForm.append('access_token', fanpage.access_token);
+            await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
+              method: 'POST',
+              body: cForm,
+            });
+          } else {
+            const cParams = new URLSearchParams({ access_token: fanpage.access_token });
+            if (c.text) cParams.set('message', c.text);
+            if (c.imageUrl) cParams.set('attachment_url', c.imageUrl);
+            await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: cParams,
+            });
+          }
         } catch { /* non-fatal per comment so primary published ID is preserved */ }
       }
     }

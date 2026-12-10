@@ -404,17 +404,17 @@ function buildFallbackVariants({ postStyle, idea, seoKeywords, products = [] }) 
     return [
       {
         angle: 'Chia sẻ thật kiểu Shop',
-        body: `✨ Bữa nào bận rộn không kịp bày biện, có sẵn ${p0.name} trong nhà là tiện nhất luôn!\n\n✅ ${p0.note || 'Chuẩn vị nhà làm, dễ dùng mỗi ngày'}\n✅ Gọn lẹ mà cả nhà từ lớn tới nhỏ đều mê\n💰 Giá chỉ: ${priceTxt}\n\n👉 Ai từng dùng rồi cho em xin ít cảm nhận bên dưới nha 💬`,
+        body: `✨ Bữa nào bận rộn không kịp bày biện, có sẵn ${p0.name} trong nhà là tiện nhất luôn!\n✅ ${p0.note || 'Chuẩn vị nhà làm, dễ dùng mỗi ngày'}\n✅ Gọn lẹ mà cả nhà từ lớn tới nhỏ đều mê\n💰 Giá chỉ: ${priceTxt}\n👉 Ai từng dùng rồi cho em xin ít cảm nhận bên dưới nha 💬`,
         hashtags: baseTags,
       },
       {
         angle: 'Hỏi đáp tương tác',
-        body: `🤔 Nhà mình đã có ai thử ${p0.name} lô mới bên shop em chưa ạ?\n\n✅ Đợt này hàng mới về cực ưng, kiểm hàng thoải mái\n💰 Vẫn giữ giá mềm cho khách quen: ${priceTxt}\n\n👉 Nhắn tin ngay để em tư vấn kỹ hơn nhé ✅`,
+        body: `🤔 Nhà mình đã có ai thử ${p0.name} lô mới bên shop em chưa ạ?\n✅ Đợt này hàng mới về cực ưng, kiểm hàng thoải mái\n💰 Vẫn giữ giá mềm cho khách quen: ${priceTxt}\n👉 Nhắn tin ngay để em tư vấn kỹ hơn nhé ✅`,
         hashtags: baseTags,
       },
       {
         angle: 'Tâm sự bán hàng',
-        body: `❤️ Shop em luôn ưu tiên đồ chất lượng, giá dễ chịu để khách ủng hộ lâu dài.\n\n✅ ${p0.name} — ${p0.note || 'chuẩn hàng thật, dùng là ưng'}\n💰 Chỉ ${priceTxt}\n\n👉 Cần mua dùng thử hay biếu tặng cứ chấm nhẹ dưới bài shop rep ngay ạ 👇`,
+        body: `❤️ Shop em luôn ưu tiên đồ chất lượng, giá dễ chịu để khách ủng hộ lâu dài.\n✅ ${p0.name} — ${p0.note || 'chuẩn hàng thật, dùng là ưng'}\n💰 Chỉ ${priceTxt}\n👉 Cần mua dùng thử hay biếu tặng cứ chấm nhẹ dưới bài shop rep ngay ạ 👇`,
         hashtags: baseTags,
       },
     ];
@@ -422,17 +422,17 @@ function buildFallbackVariants({ postStyle, idea, seoKeywords, products = [] }) 
   return [
     {
       angle: 'Bán hàng trực tiếp',
-      body: `🔥 Có ${p0.name} trong tủ là thêm ngay món ngon cho cả nhà!\n\n✅ ${p0.note || 'Đúng hàng thật như hình, thơm ngon chuẩn vị'}\n✅ Chế biến nhanh gọn, ăn bữa chính hay ăn vặt đều hợp\n💰 Giá chỉ: ${priceTxt}\n\n👉 Nhắn tin hoặc bình luận bên dưới để shop gửi liền tay nhé 📦👇`,
+      body: `🔥 Có ${p0.name} trong tủ là thêm ngay món ngon cho cả nhà!\n✅ ${p0.note || 'Đúng hàng thật như hình, thơm ngon chuẩn vị'}\n✅ Chế biến nhanh gọn, ăn bữa chính hay ăn vặt đều hợp\n💰 Giá chỉ: ${priceTxt}\n👉 Nhắn tin hoặc bình luận bên dưới để shop gửi liền tay nhé 📦👇`,
       hashtags: baseTags,
     },
     {
       angle: 'Review chân thật',
-      body: `✨ Đập hộp lô ${p0.name} mới về sáng nay — nhìn ngoài đời còn ưng hơn ảnh!\n\n✅ ${p0.note || 'Hàng chọn lọc kỹ, đóng gói sạch sẽ'}\n💰 Giá siêu mềm chỉ: ${priceTxt}\n\n👉 Ai đang tìm món chuẩn ngon nhắn shop giữ phần ngay nha 🛒`,
+      body: `✨ Đập hộp lô ${p0.name} mới về sáng nay — nhìn ngoài đời còn ưng hơn ảnh!\n✅ ${p0.note || 'Hàng chọn lọc kỹ, đóng gói sạch sẽ'}\n💰 Giá siêu mềm chỉ: ${priceTxt}\n👉 Ai đang tìm món chuẩn ngon nhắn shop giữ phần ngay nha 🛒`,
       hashtags: baseTags,
     },
     {
       angle: 'Thúc đẩy chốt đơn',
-      body: `⚡ Hàng sẵn kho số lượng có hạn — ${p0.name} lên đơn là đi ngay trong ngày!\n\n✅ Bao kiểm hàng chuẩn ảnh thật 100%\n💰 Giá bán niêm yết: ${priceTxt}\n\n👉 Bình luận hoặc inbox ngay để shop chốt đơn ạ 👇💬`,
+      body: `⚡ Hàng sẵn kho số lượng có hạn — ${p0.name} lên đơn là đi ngay trong ngày!\n✅ Bao kiểm hàng chuẩn ảnh thật 100%\n💰 Giá bán niêm yết: ${priceTxt}\n👉 Bình luận hoặc inbox ngay để shop chốt đơn ạ 👇💬`,
       hashtags: baseTags,
     },
   ];
@@ -466,7 +466,7 @@ export async function generatePostVariants({ config, postStyle = 'photo', idea =
     isColorCard
       ? '- Viết 2–3 câu cực ngắn gọn, ngắt dòng thoáng mắt kèm nhiều emoji nổi bật (✅ 🔥 💥 ⚡ ‼️ 👇 🛒).'
       : [
-        '- BẮT BUỘC trình bày body theo bố cục 3 phần có ngắt dòng (dùng \\n\\n giữa các phần, KHÔNG viết dính thành 1 đoạn văn):',
+        '- BẮT BUỘC trình bày body theo bố cục 3 phần gọn mắt, mỗi ý xuống ĐÚNG 1 dòng (dùng \\n, TUYỆT ĐỐI KHÔNG chèn dòng trống \\n\\n giữa các câu):',
         '  1) Dòng Hook mở đầu ngắn gọn, bắt mắt với emoji (🔥 / ✨ / ⚡ / 😍).',
         '  2) 2–3 gạch đầu dòng ngắn tách riêng bằng emoji (✅ điểm ngon/lợi ích, 💰 Giá chỉ: ...).',
         '  3) 1 dòng CTA kêu gọi chốt đơn/inbox rõ ràng (👉 ...).',
@@ -510,7 +510,7 @@ export async function generatePostVariants({ config, postStyle = 'photo', idea =
   const variants = Array.isArray(parsed)
     ? parsed.slice(0, 3).map((v, i) => ({
       angle: String(v?.angle || `Phiên bản ${i + 1}`).trim().slice(0, 60),
-      body: String(v?.body || '').trim().slice(0, 1200),
+      body: String(v?.body || '').replace(/\r\n/g, '\n').replace(/\n{2,}/g, '\n').trim().slice(0, 1200),
       hashtags: postStyle === 'color_comments' ? '' : String(v?.hashtags || '').trim().slice(0, 240),
     })).filter((v) => v.body)
     : [];

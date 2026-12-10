@@ -693,3 +693,138 @@ mark.mkt-attn { background: rgba(250, 204, 21, .22); color: #FEF08A; border: 1px
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.08); opacity: .75; }
 }
+
+/* Multi-page checkbox picker in Step 4 */
+.mkt-page-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mkt-page-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, .24);
+  background: rgba(15, 23, 42, .55);
+  color: #E2E8F0;
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.mkt-page-check:hover {
+  border-color: rgba(129, 140, 248, .6);
+}
+.mkt-page-check.is-on {
+  border-color: #6366F1;
+  background: rgba(79, 70, 229, .22);
+  color: #FFFFFF;
+}
+.mkt-page-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #6366F1;
+  margin: 0;
+}
+
+/* History pagination bar */
+.mkt-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, .16);
+}
+.mkt-pager-info {
+  font-size: .76rem;
+  color: var(--muted, #94A3B8);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mobile-first responsive workspace for both Phòng Tự Đăng Bài & Marketing AI */
+.mkt-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+@media (max-width: 768px) {
+  .mkt-drawer { width: 100% !important; max-width: 100% !important; }
+  .mkt-drawer .dr-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .mkt-drawer .dr-head h2 { font-size: .95rem; }
+  .mkt-shell { flex-direction: column; }
+  .mkt-rail {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 10px;
+    gap: 6px;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, .16);
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mkt-rail-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .mkt-rail-scroll { flex: none; }
+  .mkt-rail-sep {
+    width: 1px;
+    height: 24px;
+    margin: 0 2px;
+    flex: none;
+  }
+  .mkt-rail-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    white-space: nowrap;
+    flex: none;
+    min-height: 36px;
+  }
+  .mkt-rail-ico .ic { width: 16px; height: 16px; }
+  .mkt-rail-lbl { font-size: .73rem; word-break: normal; }
+  .mkt-rail-badge { position: static; margin-left: 2px; }
+
+  .mkt-body { padding: 12px 10px 28px; gap: 10px; }
+  .mkt-card { padding: 12px; border-radius: 12px; }
+  .mkt-wiz-step-head { padding: 11px 12px; gap: 8px; }
+  .mkt-wiz-step-body { padding: 0 12px 12px; }
+  .mkt-wiz-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .mkt-wiz-footer .mkt-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .mkt-wiz-footer .btn { min-height: 42px; width: 100%; }
+  .mkt-prod-grid, .mkt-cross-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mkt-grid2, .mkt-grid3, .mkt-dept-grid, .mkt-modes, .mkt-detail-grid,
+  .mkt-style-grid, .mkt-wiz-sec2, .mkt-variants-grid, .mkt-split, .mkt-split--even {
+    grid-template-columns: 1fr !important;
+  }
+  .mkt-sched-head, .mkt-variants-head, .mkt-run-meter__top {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mkt-pager { flex-wrap: wrap; justify-content: center; }
+  .mkt-pager .btn { min-height: 38px; padding: 6px 12px; }
+}

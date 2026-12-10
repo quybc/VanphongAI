@@ -1,0 +1,46 @@
+{
+  "id": "2026-12-10-direct-kem-anh-that-lap-xuong-thit-heo-07-30-ocqg",
+  "kind": "direct",
+  "division": "social-auto",
+  "title": "⚡ Kèm ảnh thật · Lạp xưởng thịt heo (07:30)",
+  "product": "Lạp xưởng thịt heo",
+  "accountId": "fb-1701952841530152",
+  "fanpageIds": [
+    "fp-fb-1442806425586808",
+    "fp-fb-924401704089759"
+  ],
+  "postingMode": "immediate_after_approve",
+  "postStyle": "photo",
+  "bgColor": "",
+  "seedComments": true,
+  "commentLink": "",
+  "commentProducts": [
+    {
+      "name": "Lạp xưởng thịt heo",
+      "price": "79.000",
+      "unit": "1 phần",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": ""
+    },
+    {
+      "name": "Túi thơm lavender",
+      "price": "19.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": ""
+    },
+    {
+      "name": "Gối công thái học",
+      "price": "75.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": ""
+    }
+  ],
+  "seoKeywords": "",
+  "mediaSpec": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+  "approvalMode": "manual",
+  "createdAt": 1796893462921,
+  "dir": "campaigns/2026-12-10-direct-kem-anh-that-lap-xuong-thit-heo-07-30-ocqg",
+  "departments": {}
+}
