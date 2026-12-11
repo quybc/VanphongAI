@@ -3359,7 +3359,8 @@ const server = http.createServer((req, res) => {
     const maxBody = url.pathname === '/api/marketing/data/image' ? 6_000_000 : 256_000;
     readJson(req, maxBody).then(async (b) => {
       if (url.pathname === '/api/marketing/config') {
-        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ cấu hình API key trực tiếp trên máy chủ.' }); return; }
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được cấu hình API key.' }); return; }
         const llm = await marketing.saveConfig(b || {});
         json(res, 200, { ok: true, llm });
         return;
@@ -3484,13 +3485,15 @@ const server = http.createServer((req, res) => {
         return;
       }
       if (url.pathname === '/api/social/fanpages') {
-        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ quản lý token Fanpage trực tiếp trên máy chủ.' }); return; }
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được quản lý token Fanpage.' }); return; }
         const out = marketing.saveFanpage(b || {});
         json(res, out.ok ? 200 : 400, out);
         return;
       }
       if (url.pathname === '/api/social/fanpages/delete') {
-        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ xoá Fanpage trực tiếp trên máy chủ.' }); return; }
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được xoá Fanpage.' }); return; }
         const out = marketing.deleteFanpage(b?.id);
         json(res, out.ok ? 200 : 400, out);
         return;
@@ -3652,7 +3655,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname === '/api/social/facebook/auth-url') {
-    if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ đăng nhập Facebook OAuth trực tiếp trên máy chủ.' }); return; }
+    const me = currentAuthUser(req, url);
+    if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được đăng nhập Facebook OAuth.' }); return; }
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
     const origin = `${proto}://${req.headers.host || 'localhost:4310'}`;
     const out = marketing.createFacebookAuthUrl({ origin, accountId: url.searchParams.get('accountId') || '' });
