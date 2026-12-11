@@ -1238,14 +1238,26 @@ async function readLog(s, n = 120, agentId = null) {
 const isLoopback = (req) => !req.viaTunnel && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 // who is asking, for the PIN's lockouts and the action log: through the tunnel, the address Cloudflare saw
 const clientIp = (req) => (req.viaTunnel ? String(req.headers['cf-connecting-ip'] || 'tunnel').slice(0, 64) : req.socket.remoteAddress);
-// a POST from this office's own page (not another site's): http on this computer and the LAN, https through the tunnel
+const isHttpsReq = (req) => Boolean(
+  req?.viaTunnel
+  || req?.socket?.encrypted
+  || String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https'
+);
+// a POST from this office's own page (not another site's): http on this computer and the LAN, https behind proxy/tunnel
 function sameOriginOf(req) {
   const o = req.headers.origin;
-  return !o || o === `http://${req.headers.host}` || (req.viaTunnel && !!tunnel.url && o === tunnel.url);
+  if (!o) return true;
+  const host = String(req.headers.host || '').trim();
+  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  if (host && (o === `http://${host}` || o === `https://${host}`)) return true;
+  if (fwdHost && (o === `http://${fwdHost}` || o === `https://${fwdHost}`)) return true;
+  return Boolean(req.viaTunnel && tunnel.url && o === tunnel.url);
 }
-// Only answer to our own host names: stops DNS-rebinding pages from reaching this server.
+// Only answer to our own host names when local; in cloud/Docker (HOST=0.0.0.0) accept proxy Host headers.
 function hostAllowed(req) {
   const h = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h) return false;
+  if (HOST === '0.0.0.0' || process.env.OFFICE_ALLOW_ALL_HOSTS === '1') return true;
   if (req.viaTunnel) return h === tunnel.host || h === '127.0.0.1';   // (the tunnel's own name, or its listener as cloudflared calls it)
   if (['localhost', '127.0.0.1', '::1', `${os.hostname().toLowerCase()}`, `${os.hostname().toLowerCase().replace(/\.local$/, '')}.local`].includes(h)) return true;
   const pubRaw = String(process.env.OFFICE_PUBLIC_URL || '').trim();
@@ -1309,15 +1321,15 @@ const signUser = (username, exp, kind = '') => crypto.createHmac('sha256', TOKEN
 const sameBytes = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 function pinCookie(req, keep = true) {
   const kind = keep ? 'k' : 's', exp = Date.now() + (keep ? KEEP_DAYS * 86400e3 : VISIT_MS);
-  return `${COOKIE}=${exp}.${kind}.${sign(exp, kind)};${keep ? ` Max-Age=${KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
+  return `${COOKIE}=${exp}.${kind}.${sign(exp, kind)};${keep ? ` Max-Age=${KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${isHttpsReq(req) ? '; Secure' : ''}`;
 }
 function userCookie(req, username, keep = true) {
   const kind = keep ? 'k' : 's', exp = Date.now() + (keep ? USER_KEEP_DAYS * 86400e3 : VISIT_MS);
   const safeUser = encodeURIComponent(username);
-  return `${USER_COOKIE}=${safeUser}.${exp}.${kind}.${signUser(username, exp, kind)};${keep ? ` Max-Age=${USER_KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
+  return `${USER_COOKIE}=${safeUser}.${exp}.${kind}.${signUser(username, exp, kind)};${keep ? ` Max-Age=${USER_KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${isHttpsReq(req) ? '; Secure' : ''}`;
 }
 function clearUserCookie(req) {
-  return `${USER_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
+  return `${USER_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${isHttpsReq(req) ? '; Secure' : ''}`;
 }
 /** The phone's cookie when it's good: { exp, keep } (one from before "Remember this device" counts as kept). */
 function pinCookieOf(req) {
@@ -3445,7 +3457,8 @@ const server = http.createServer((req, res) => {
     if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
     readJson(req).then(async (b) => {
       if (url.pathname === '/api/social/facebook/app') {
-        if (!isLoopback(req)) { json(res, 403, { ok: false, error: 'Chỉ cấu hình Meta App Secret trực tiếp trên máy chủ.' }); return; }
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được cấu hình Meta App Secret.' }); return; }
         const out = await marketing.verifyAndSaveMetaApp(b || {});
         json(res, out.ok ? 200 : 400, out);
         return;
