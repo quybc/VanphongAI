@@ -10,6 +10,21 @@ export const PLATFORMS = ['facebook', 'instagram', 'threads', 'tiktok', 'shopee'
 export const ROLE_SCOPES = ['admin', 'publisher', 'editor', 'viewer'];
 export const PUBLISH_ROLES = new Set(['admin', 'publisher']);
 export const POST_STYLES = ['photo', 'color_comments', 'text'];
+export const MAX_POST_COMMENTS = 200;
+export const COMMENT_DRIP_DEFAULTS = {
+  initialDelayMs: 6_000,
+  minDelayMs: 12_000,
+  maxDelayMs: 20_000,
+  batchSize: 10,
+  batchPauseMinMs: 45_000,
+  batchPauseMaxMs: 75_000,
+};
+
+function randBetween(min, max) {
+  const lo = Math.max(0, Number(min) || 0);
+  const hi = Math.max(lo, Number(max) || lo);
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
+}
 
 export function normalizePostComments(raw) {
   let list = raw;
@@ -26,7 +41,7 @@ export function normalizePostComments(raw) {
       };
     })
     .filter((c) => c.text || c.imageUrl)
-    .slice(0, 20);
+    .slice(0, MAX_POST_COMMENTS);
 }
 
 function maskSecret(token) {
@@ -178,6 +193,26 @@ export function createSocialStore(dataDir) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS comment_jobs (
+      id TEXT PRIMARY KEY,
+      post_id TEXT NOT NULL,
+      fanpage_id TEXT DEFAULT '',
+      external_post_id TEXT NOT NULL,
+      comment_index INTEGER NOT NULL,
+      text TEXT DEFAULT '',
+      image_url TEXT DEFAULT '',
+      status TEXT DEFAULT 'pending',
+      next_run_at INTEGER NOT NULL,
+      retry_count INTEGER DEFAULT 0,
+      last_error TEXT DEFAULT '',
+      external_comment_id TEXT DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_comment_jobs_due ON comment_jobs(status, next_run_at);
+    CREATE INDEX IF NOT EXISTS idx_comment_jobs_post ON comment_jobs(post_id, comment_index);
   `);
 
   // Non-destructive column migrations for existing databases
@@ -243,8 +278,51 @@ export function createSocialStore(dataDir) {
     };
   }
 
-  function pubPost(row) {
+  function getCommentProgressMap(postIds = null) {
+    const out = new Map();
+    const rows = Array.isArray(postIds) && postIds.length
+      ? db.prepare(`
+        SELECT post_id,
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+          SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+          SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
+          MIN(CASE WHEN status = 'pending' THEN next_run_at ELSE NULL END) AS next_run_at,
+          MAX(CASE WHEN status IN ('paused', 'failed') AND last_error != '' THEN last_error ELSE '' END) AS last_error
+        FROM comment_jobs
+        WHERE post_id IN (${postIds.map(() => '?').join(',')})
+        GROUP BY post_id
+      `).all(...postIds)
+      : db.prepare(`
+        SELECT post_id,
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+          SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+          SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
+          MIN(CASE WHEN status = 'pending' THEN next_run_at ELSE NULL END) AS next_run_at,
+          MAX(CASE WHEN status IN ('paused', 'failed') AND last_error != '' THEN last_error ELSE '' END) AS last_error
+        FROM comment_jobs
+        GROUP BY post_id
+      `).all();
+    for (const r of rows) {
+      out.set(r.post_id, {
+        total: Number(r.total) || 0,
+        sent: Number(r.sent) || 0,
+        pending: Number(r.pending) || 0,
+        failed: Number(r.failed) || 0,
+        paused: Number(r.paused) || 0,
+        nextRunAt: Number(r.next_run_at) || 0,
+        lastError: String(r.last_error || ''),
+      });
+    }
+    return out;
+  }
+
+  function pubPost(row, progressMap = null) {
     if (!row) return null;
+    const progress = progressMap ? (progressMap.get(row.id) || null) : (getCommentProgressMap([row.id]).get(row.id) || null);
     return {
       id: row.id,
       campaignId: row.campaign_id,
@@ -261,6 +339,7 @@ export function createSocialStore(dataDir) {
       postStyle: POST_STYLES.includes(row.post_style) ? row.post_style : 'photo',
       bgColor: row.bg_color || '',
       comments: normalizePostComments(row.comments_json),
+      commentProgress: progress,
       ctaLink: row.cta_link || '',
       scheduledAt: row.scheduled_at || 0,
       approvalMode: row.approval_mode || 'manual',
@@ -528,7 +607,8 @@ export function createSocialStore(dataDir) {
     if (status) { clauses.push('status = ?'); args.push(status); }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = db.prepare(`SELECT * FROM social_posts ${where} ORDER BY CASE WHEN scheduled_at > 0 THEN scheduled_at ELSE created_at END ASC, created_at ASC`).all(...args);
-    return rows.map(pubPost);
+    const progressMap = rows.length ? getCommentProgressMap(rows.map((r) => r.id)) : new Map();
+    return rows.map((r) => pubPost(r, progressMap));
   }
 
   function getPost(id) {
@@ -604,6 +684,7 @@ export function createSocialStore(dataDir) {
     if (cur.status === 'published' || cur.status === 'publishing') {
       return { ok: false, error: 'Bài đã xuất bản hoặc đang gửi, không thể hủy lịch.' };
     }
+    db.prepare('DELETE FROM comment_jobs WHERE post_id = ?').run(id);
     db.prepare('DELETE FROM social_posts WHERE id = ?').run(id);
     logActivity({
       campaignId: cur.campaignId,
@@ -694,6 +775,177 @@ export function createSocialStore(dataDir) {
       ORDER BY p.scheduled_at ASC
     `).all(now, now);
     return rows.map(pubPost);
+  }
+
+  /** Enqueues product comments for slow anti-spam dripping under an already-published Facebook post. */
+  function enqueueCommentJobs({ postId, fanpageId = '', externalPostId, comments = [], now = Date.now(), pacing = {} } = {}) {
+    if (!postId || !externalPostId || !Array.isArray(comments) || !comments.length) return [];
+    const existing = db.prepare('SELECT COUNT(*) AS cnt FROM comment_jobs WHERE post_id = ?').get(String(postId));
+    if (Number(existing?.cnt || 0) > 0) {
+      return db.prepare('SELECT * FROM comment_jobs WHERE post_id = ? ORDER BY comment_index ASC').all(String(postId));
+    }
+    const cfg = { ...COMMENT_DRIP_DEFAULTS, ...pacing };
+    const cleanItems = comments
+      .map((c) => ({
+        text: String(c?.text || '').trim().slice(0, 1000),
+        imageUrl: String(c?.rawImageUrl || c?.imageUrl || '').trim().slice(0, 500),
+      }))
+      .filter((c) => c.text || c.imageUrl)
+      .slice(0, MAX_POST_COMMENTS);
+    if (!cleanItems.length) return [];
+
+    const tail = db.prepare("SELECT MAX(next_run_at) AS max_at FROM comment_jobs WHERE fanpage_id = ? AND status = 'pending'").get(String(fanpageId || ''));
+    let cursor = Math.max(now + cfg.initialDelayMs, (Number(tail?.max_at) || 0) + cfg.minDelayMs);
+    const stmt = db.prepare(`
+      INSERT INTO comment_jobs (id, post_id, fanpage_id, external_post_id, comment_index, text, image_url, status, next_run_at, retry_count, last_error, external_comment_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 0, '', '', ?, ?)
+    `);
+
+    const inserted = [];
+    for (let i = 0; i < cleanItems.length; i++) {
+      if (i > 0) {
+        cursor += randBetween(cfg.minDelayMs, cfg.maxDelayMs);
+        if (cfg.batchSize > 0 && i % cfg.batchSize === 0) {
+          cursor += randBetween(cfg.batchPauseMinMs, cfg.batchPauseMaxMs);
+        }
+      }
+      const jid = `cj-${now.toString(36)}-${String(i + 1).padStart(3, '0')}-${crypto.randomBytes(2).toString('hex')}`;
+      stmt.run(jid, String(postId), String(fanpageId || ''), String(externalPostId), i + 1, cleanItems[i].text, cleanItems[i].imageUrl, cursor, now, now);
+      inserted.push({ id: jid, commentIndex: i + 1, nextRunAt: cursor });
+    }
+    return inserted;
+  }
+
+  /** Lists at most 1 due pending comment job per Fanpage, enforcing minimum gap since the last sent comment. */
+  function listDueCommentJobs(now = Date.now(), minGapMs = COMMENT_DRIP_DEFAULTS.minDelayMs) {
+    const rows = db.prepare(`
+      SELECT cj.* FROM comment_jobs cj
+      LEFT JOIN social_posts sp ON sp.id = cj.post_id
+      LEFT JOIN campaign_meta cm ON cm.campaign_id = sp.campaign_id
+      WHERE cj.status = 'pending'
+        AND cj.next_run_at <= ?
+        AND COALESCE(cm.paused, 0) = 0
+      ORDER BY cj.next_run_at ASC, cj.comment_index ASC
+    `).all(now);
+    const picked = [];
+    const seenPage = new Set();
+    for (const r of rows) {
+      const fpKey = String(r.fanpage_id || r.post_id);
+      if (seenPage.has(fpKey)) continue;
+      if (minGapMs > 0 && r.fanpage_id) {
+        const lastSent = db.prepare("SELECT MAX(updated_at) AS last_at FROM comment_jobs WHERE fanpage_id = ? AND status = 'sent'").get(r.fanpage_id);
+        if (lastSent?.last_at && now - Number(lastSent.last_at) < minGapMs) continue;
+      }
+      seenPage.add(fpKey);
+      picked.push({
+        id: r.id,
+        postId: r.post_id,
+        fanpageId: r.fanpage_id,
+        externalPostId: r.external_post_id,
+        commentIndex: r.comment_index,
+        text: r.text,
+        imageUrl: r.image_url,
+        retryCount: r.retry_count || 0,
+        nextRunAt: r.next_run_at,
+      });
+    }
+    return picked;
+  }
+
+  function markCommentJobSent(jobId, externalCommentId = '', now = Date.now(), minGapMs = COMMENT_DRIP_DEFAULTS.minDelayMs) {
+    const cur = db.prepare('SELECT * FROM comment_jobs WHERE id = ?').get(String(jobId || ''));
+    if (!cur) return null;
+    db.prepare(`
+      UPDATE comment_jobs SET status = 'sent', external_comment_id = ?, last_error = '', updated_at = ? WHERE id = ?
+    `).run(String(externalCommentId || ''), now, cur.id);
+    if (minGapMs > 0) {
+      const rest = db.prepare("SELECT id, next_run_at FROM comment_jobs WHERE fanpage_id = ? AND status = 'pending' ORDER BY next_run_at ASC, comment_index ASC").all(cur.fanpage_id);
+      let floor = now + minGapMs;
+      const upd = db.prepare('UPDATE comment_jobs SET next_run_at = ?, updated_at = ? WHERE id = ?');
+      for (const r of rest) {
+        if (r.next_run_at < floor) {
+          upd.run(floor, now, r.id);
+          floor += minGapMs;
+        } else {
+          floor = r.next_run_at + minGapMs;
+        }
+      }
+    }
+    return cur;
+  }
+
+  function markCommentJobRetry(jobId, errorMsg = '', backoffMs = 300_000, now = Date.now()) {
+    const cur = db.prepare('SELECT * FROM comment_jobs WHERE id = ?').get(String(jobId || ''));
+    if (!cur) return { exhausted: true };
+    const nextRetry = (cur.retry_count || 0) + 1;
+    if (nextRetry >= 3) {
+      db.prepare("UPDATE comment_jobs SET status = 'failed', retry_count = ?, last_error = ?, updated_at = ? WHERE id = ?")
+        .run(nextRetry, String(errorMsg || 'Comment failed').slice(0, 400), now, cur.id);
+      return { exhausted: true, retryCount: nextRetry };
+    }
+    const nextAt = now + backoffMs;
+    db.prepare('UPDATE comment_jobs SET retry_count = ?, next_run_at = ?, last_error = ?, updated_at = ? WHERE id = ?')
+      .run(nextRetry, nextAt, String(errorMsg || 'Rate limit').slice(0, 400), now, cur.id);
+    db.prepare("UPDATE comment_jobs SET next_run_at = MAX(next_run_at, ?), updated_at = ? WHERE fanpage_id = ? AND status = 'pending' AND id != ?")
+      .run(nextAt + COMMENT_DRIP_DEFAULTS.minDelayMs, now, cur.fanpage_id, cur.id);
+    return { exhausted: false, retryCount: nextRetry, nextRunAt: nextAt };
+  }
+
+  function markCommentJobFailed(jobId, errorMsg = '', now = Date.now()) {
+    db.prepare("UPDATE comment_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?")
+      .run(String(errorMsg || 'Comment error').slice(0, 400), now, String(jobId || ''));
+  }
+
+  function pauseCommentJobs(postId, reason = '', actor = 'director', now = Date.now()) {
+    const curPost = getPost(postId);
+    const res = db.prepare("UPDATE comment_jobs SET status = 'paused', last_error = ?, updated_at = ? WHERE post_id = ? AND status = 'pending'")
+      .run(String(reason || 'Đã tạm dừng rải bình luận').slice(0, 400), now, String(postId || ''));
+    if (res.changes > 0) {
+      logActivity({
+        campaignId: curPost?.campaignId || '',
+        postId: String(postId || ''),
+        fanpageId: curPost?.fanpageId || '',
+        actor,
+        action: 'comments.paused',
+        detail: `Tạm dừng ${res.changes} bình luận chờ rải${reason ? `: ${reason}` : ''}`,
+        level: 'warn',
+      });
+    }
+    return { ok: true, pausedCount: res.changes || 0, post: getPost(postId) };
+  }
+
+  function resumeCommentJobs(postId, actor = 'director', now = Date.now(), pacing = {}) {
+    const curPost = getPost(postId);
+    if (!curPost) return { ok: false, error: 'Không tìm thấy bài đăng.' };
+    const pausedRows = db.prepare("SELECT id FROM comment_jobs WHERE post_id = ? AND status = 'paused' ORDER BY comment_index ASC").all(String(postId));
+    if (!pausedRows.length) return { ok: false, error: 'Không có bình luận nào đang tạm dừng.' };
+    const cfg = { ...COMMENT_DRIP_DEFAULTS, ...pacing };
+    let cursor = now + Math.min(cfg.initialDelayMs, 5_000);
+    const stmt = db.prepare("UPDATE comment_jobs SET status = 'pending', next_run_at = ?, last_error = '', updated_at = ? WHERE id = ?");
+    pausedRows.forEach((r, idx) => {
+      if (idx > 0) {
+        cursor += randBetween(cfg.minDelayMs, cfg.maxDelayMs);
+        if (cfg.batchSize > 0 && idx % cfg.batchSize === 0) {
+          cursor += randBetween(cfg.batchPauseMinMs, cfg.batchPauseMaxMs);
+        }
+      }
+      stmt.run(cursor, now, r.id);
+    });
+    logActivity({
+      campaignId: curPost.campaignId || '',
+      postId: String(postId),
+      fanpageId: curPost.fanpageId || '',
+      actor,
+      action: 'comments.resumed',
+      detail: `Tiếp tục rải từ từ ${pausedRows.length} bình luận còn lại`,
+      level: 'info',
+    });
+    return { ok: true, resumedCount: pausedRows.length, post: getPost(postId) };
+  }
+
+  function getNextPendingCommentAt() {
+    const row = db.prepare("SELECT MIN(next_run_at) AS next_at FROM comment_jobs WHERE status = 'pending'").get();
+    return Number(row?.next_at || 0);
   }
 
   function saveMetrics(postId, metrics = {}, source = 'api') {
@@ -1016,6 +1268,15 @@ export function createSocialStore(dataDir) {
     markPublished,
     markPublishFailed,
     listDueForPublish,
+    enqueueCommentJobs,
+    listDueCommentJobs,
+    markCommentJobSent,
+    markCommentJobRetry,
+    markCommentJobFailed,
+    pauseCommentJobs,
+    resumeCommentJobs,
+    getNextPendingCommentAt,
+    getCommentProgressMap,
     saveMetrics,
     getMetricsSummary,
     logActivity,

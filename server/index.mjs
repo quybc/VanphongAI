@@ -3356,7 +3356,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname.startsWith('/api/marketing/')) {
     const sameOrigin = sameOriginOf(req);
     if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
-    const maxBody = url.pathname === '/api/marketing/data/image' ? 6_000_000 : 256_000;
+    const maxBody = url.pathname === '/api/marketing/data/image' ? 6_000_000 : 512_000;
     readJson(req, maxBody).then(async (b) => {
       if (url.pathname === '/api/marketing/config') {
         const me = currentAuthUser(req, url);
@@ -3456,7 +3456,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname.startsWith('/api/social/')) {
     const sameOrigin = sameOriginOf(req);
     if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
-    readJson(req).then(async (b) => {
+    readJson(req, 512_000).then(async (b) => {
       if (url.pathname === '/api/social/facebook/app') {
         const me = currentAuthUser(req, url);
         if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được cấu hình Meta App Secret.' }); return; }
@@ -3545,6 +3545,16 @@ const server = http.createServer((req, res) => {
       }
       if (url.pathname === '/api/social/posts/metrics') {
         const out = await marketing.syncPostMetrics(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/comments/pause') {
+        const out = marketing.pausePostComments(b?.postId, b?.actor || 'director');
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/social/posts/comments/resume') {
+        const out = marketing.resumePostComments(b?.postId, b?.actor || 'director');
         json(res, out.ok ? 200 : 400, out);
         return;
       }

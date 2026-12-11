@@ -8,7 +8,7 @@ import { closeMac } from './mac-drawer.js';
 import { DEMO } from '../demo/demo.js';
 import { icon, withIcon } from './icons.js';
 import { renderProductCatalogCard, parseProductTableRows, SHOP_VOICE_PRESET } from './company-data-ui.js';
-import { renderApprovalCenter, renderFanpageManager, renderReportsAndLogs, renderSocialAutoCampaignForm, renderSocialConnectionCard } from './social-auto.js';
+import { appendCommentProgressControls, formatCommentProgressBadge, renderApprovalCenter, renderFanpageManager, renderReportsAndLogs, renderSocialAutoCampaignForm, renderSocialConnectionCard } from './social-auto.js';
 
 const q = () => (TOKEN ? `?k=${encodeURIComponent(TOKEN)}` : '');
 const STATUS_TEXT = {
@@ -488,7 +488,7 @@ function syncBadge() {
   renderRailNav();
 }
 
-export function onMarketingState(next) {
+export function onMarketingState(next, { force = false } = {}) {
   if (!next) return;
   mktState = next;
   const camps = divCampaigns(selectedDivision);
@@ -500,14 +500,16 @@ export function onMarketingState(next) {
   fileCache.clear();
   syncBadge();
   const typing = drMkt && drMkt.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  const modalOpen = Boolean(document.querySelector('.mkt-modal-backdrop'));
+  const editingWiz = !force && tabNow === 'autopost' && Boolean(drMkt?.querySelector('.mkt-wiz'));
   const liveTabs = new Set(['campaigns', 'approval', 'calendar', 'analytics', 'new', 'channels', 'autopost']);
-  if (drMkt && !drMkt.hidden && !typing && liveTabs.has(tabNow)) render();
+  if (drMkt && !drMkt.hidden && !typing && !modalOpen && !editingWiz && liveTabs.has(tabNow)) render();
 }
 
 async function loadState() {
   if (DEMO) return;
   const r = await apiGet('/api/marketing');
-  if (r?.ok) onMarketingState(r);
+  if (r?.ok) onMarketingState(r, { force: true });
 }
 
 async function ensureFileLoaded(campaignId, deptId) {
@@ -1745,6 +1747,9 @@ function renderSocialScheduleWizard({
       cRow.append(cav, bub);
       list.append(cRow);
     }
+    if (products.length > 3) {
+      list.append(el('div', 'mkt-muted', `+ ${products.length - 3} sản phẩm nữa (tổng ${products.length} bình luận sẽ rải từ từ chống spam)`));
+    }
     return list;
   };
 
@@ -1904,7 +1909,9 @@ function renderSocialScheduleWizard({
   });
   renderCrossChips();
   fCmtLink.inp.addEventListener('input', updateLivePreview);
-  xProdWrap.append(fCmtLink.wrap, xHeadRow, xSelectedChips, xCmtPrevBox);
+  const antiSpamNote = el('div', 'mkt-banner mkt-ic-inline');
+  antiSpamNote.append(withIcon('shield', 'Chế độ chống spam Facebook: Khi đăng lên FB Page, bình luận sẽ chạy ngầm từng món cách nhau ~12–20 giây (nghỉ ~1 phút sau mỗi 10 bình luận) và tự động tạm dừng nếu FB cảnh báo giới hạn.'));
+  xProdWrap.append(antiSpamNote, fCmtLink.wrap, xHeadRow, xSelectedChips, xCmtPrevBox);
 
   cmtSwitch.addEventListener('change', () => {
     userToggledComments = true;
@@ -2134,7 +2141,12 @@ function renderSocialScheduleWizard({
     syncRunNowLock();
     if (r?.campaign?.id) selectedCampaignId = r.campaign.id;
     await loadState();
-    toast(r?.ok ? `Thành công 100% — đã gửi ${r.publishedCount || 1} bài qua Make / Facebook!` : (r?.error || 'Chưa đăng được bài — xem chi tiết ở Lịch đăng.'));
+    const qCmt = Number(r?.queuedCommentsCount) || 0;
+    toast(r?.ok
+      ? (qCmt > 0
+        ? `Đã đăng bài lên Facebook! Đang rải từ từ ${qCmt} bình luận ở chế độ nền (~12–20s/cmt) để tránh spam.`
+        : `Thành công 100% — đã gửi ${r.publishedCount || 1} bài qua Make / Facebook!`)
+      : (r?.error || 'Chưa đăng được bài — xem chi tiết ở Lịch đăng.'));
   });
 
   form.addEventListener('submit', async (e) => {
@@ -2366,7 +2378,12 @@ function renderScheduleModeCard(depts, div) {
           runBtn.replaceChildren(withIcon('play', 'Chạy & Đăng ngay'));
           if (r?.campaign?.id) selectedCampaignId = r.campaign.id;
           await loadState();
-          toast(r?.ok ? `Thành công 100% — đã gửi "${sch.title}" sang Make / Facebook!` : (r?.error || 'Chưa đăng được — xem lỗi ở Lịch đăng.'));
+          const qCmt = Number(r?.queuedCommentsCount) || 0;
+          toast(r?.ok
+            ? (qCmt > 0
+              ? `Đã đăng "${sch.title}" lên Facebook! Đang rải từ từ ${qCmt} bình luận ở chế độ nền (~12–20s/cmt).`
+              : `Thành công 100% — đã gửi "${sch.title}" sang Make / Facebook!`)
+            : (r?.error || 'Chưa đăng được — xem lỗi ở Lịch đăng.'));
           return;
         }
         const r = await apiPost('/api/marketing/schedule/run', { id: sch.id });
@@ -2442,9 +2459,10 @@ function renderScheduleModeCard(depts, div) {
             stTag.append(withIcon(stMeta.icon, stMeta.label));
             right.append(stTag);
           }
-          if (p.comments?.length) {
+          const cmtBadge = formatCommentProgressBadge(p);
+          if (cmtBadge) {
             const cmtTag = el('span', 'mkt-code mkt-ic-inline');
-            cmtTag.append(withIcon('chat', `Rải ${p.comments.length} cmt`));
+            cmtTag.append(withIcon('chat', cmtBadge));
             right.append(cmtTag);
           }
           const ok = p.status === 'published';
@@ -2464,6 +2482,9 @@ function renderScheduleModeCard(depts, div) {
           if (fail && p.lastError) {
             item.append(el('div', 'mkt-banner mkt-banner--warn', `Lỗi: ${p.lastError}`));
           }
+          if (p.commentProgress?.paused > 0 && p.commentProgress?.lastError) {
+            item.append(el('div', 'mkt-banner mkt-banner--warn', `Rải bình luận đang tạm dừng: ${p.commentProgress.lastError}`));
+          }
           const hAct = el('div', 'mkt-row');
           const rerunBtn = el('button', 'btn btn--confirm btn--sm');
           rerunBtn.type = 'button';
@@ -2472,6 +2493,7 @@ function renderScheduleModeCard(depts, div) {
             socialWizForm?._applyRerunPost?.(p);
           });
           hAct.append(rerunBtn);
+          appendCommentProgressControls(hAct, p, { apiPost, toast, loadState });
           item.append(hAct);
           hList.append(item);
         }
@@ -3124,7 +3146,12 @@ function renderAutoPostCalendarTab() {
         runBtn.disabled = false;
         runBtn.replaceChildren(withIcon('play', 'Chạy & Đăng ngay'));
         await loadState();
-        toast(r?.ok ? `Thành công 100% — đã đăng "${sch.title}"!` : (r?.error || 'Chưa đăng được — xem lỗi bên dưới.'));
+        const qCmt = Number(r?.queuedCommentsCount) || 0;
+        toast(r?.ok
+          ? (qCmt > 0
+            ? `Đã đăng "${sch.title}"! Đang rải từ từ ${qCmt} bình luận chống spam.`
+            : `Thành công 100% — đã đăng "${sch.title}"!`)
+          : (r?.error || 'Chưa đăng được — xem lỗi bên dưới.'));
       });
 
       const toggleBtn = el('button', 'btn btn--sm');
@@ -3205,9 +3232,10 @@ function renderAutoPostCalendarTab() {
         stTag.append(withIcon(stMeta.icon, stMeta.label));
         right.append(stTag);
       }
-      if (p.comments?.length) {
+      const cmtBadge = formatCommentProgressBadge(p);
+      if (cmtBadge) {
         const cmtTag = el('span', 'mkt-code mkt-ic-inline');
-        cmtTag.append(withIcon('chat', `Rải ${p.comments.length} cmt`));
+        cmtTag.append(withIcon('chat', cmtBadge));
         right.append(cmtTag);
       }
       const ok = p.status === 'published';
@@ -3227,6 +3255,9 @@ function renderAutoPostCalendarTab() {
       if (fail && p.lastError) {
         item.append(el('div', 'mkt-banner mkt-banner--warn', `Lỗi: ${p.lastError}`));
       }
+      if (p.commentProgress?.paused > 0 && p.commentProgress?.lastError) {
+        item.append(el('div', 'mkt-banner mkt-banner--warn', `Rải bình luận đang tạm dừng: ${p.commentProgress.lastError}`));
+      }
       const act = el('div', 'mkt-row');
       const rerunBtn = el('button', 'btn btn--confirm btn--sm');
       rerunBtn.type = 'button';
@@ -3236,6 +3267,7 @@ function renderAutoPostCalendarTab() {
         setTab('schedule');
       });
       act.append(rerunBtn);
+      appendCommentProgressControls(act, p, { apiPost, toast, loadState });
       if (!ok) {
         const cancelBtn = el('button', 'btn btn--sm');
         cancelBtn.type = 'button';

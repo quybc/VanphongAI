@@ -17,6 +17,41 @@ function getCatalogProducts(companyData = []) {
   return parseProductTableRows(sec.content, sec.customized).rows.filter((r) => r.name.trim());
 }
 
+/** Formats a concise status label for background comment seeding progress. */
+export function formatCommentProgressBadge(post) {
+  const cp = post?.commentProgress;
+  if (!cp || !cp.total) {
+    return post?.comments?.length ? `Rải ${post.comments.length} cmt` : '';
+  }
+  if (cp.paused > 0) return `Tạm dừng rải cmt (${cp.sent}/${cp.total})`;
+  if (cp.pending > 0) return `Đang rải ${cp.sent}/${cp.total} cmt (~12–20s/cmt)`;
+  if (cp.failed > 0) return `Rải ${cp.sent}/${cp.total} cmt (${cp.failed} lỗi)`;
+  return `Đã rải đủ ${cp.sent}/${cp.total} cmt`;
+}
+
+/** Appends Pause / Resume controls for background comment seeding when active or paused. */
+export function appendCommentProgressControls(rowEl, post, { apiPost, toast, loadState }) {
+  const cp = post?.commentProgress;
+  if (!cp || (!cp.pending && !cp.paused)) return;
+  const isPaused = cp.paused > 0 && cp.pending === 0;
+  const btn = el('button', 'btn btn--sm');
+  btn.type = 'button';
+  btn.append(withIcon(isPaused ? 'play' : 'pause', isPaused ? `Tiếp tục rải (${cp.paused} cmt)` : `Tạm dừng rải (${cp.pending} cmt)`));
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const ep = isPaused ? '/api/social/posts/comments/resume' : '/api/social/posts/comments/pause';
+    const r = await apiPost(ep, { postId: post.id });
+    if (r?.ok) {
+      toast(isPaused ? `Đã tiếp tục rải từ từ ${r.resumedCount || cp.paused} bình luận!` : `Đã tạm dừng rải ${r.pausedCount || cp.pending} bình luận.`);
+      await loadState();
+    } else {
+      btn.disabled = false;
+      toast(r?.error || 'Không cập nhật được trạng thái rải bình luận.');
+    }
+  });
+  rowEl.append(btn);
+}
+
 /** Renders a realistic Facebook post preview card (Photo / Colored card / Comments). */
 function renderFbMockCard({ post, fanpage }) {
   const box = el('div', 'mkt-fb-mock');
@@ -66,7 +101,7 @@ function renderFbMockCard({ post, fanpage }) {
   const cmts = Array.isArray(post.comments) ? post.comments : [];
   if (cmts.length) {
     const cmtsEl = el('div', 'mkt-fb-cmts');
-    for (const c of cmts) {
+    for (const c of cmts.slice(0, 10)) {
       const row = el('div', 'mkt-fb-cmt');
       const bubble = el('div', 'mkt-fb-cmt-bubble');
       bubble.append(el('b', null, `${pageName} · Tác giả`));
@@ -79,6 +114,9 @@ function renderFbMockCard({ post, fanpage }) {
       }
       row.append(bubble);
       cmtsEl.append(row);
+    }
+    if (cmts.length > 10) {
+      cmtsEl.append(el('div', 'mkt-muted', `+ ${cmts.length - 10} bình luận sản phẩm nữa (tổng ${cmts.length} bình luận)`));
     }
     box.append(cmtsEl);
   }
@@ -1063,7 +1101,7 @@ export function renderApprovalCenter({ campaign, social, companyData = [], apiPo
       renderCommentRows();
     });
     seedCatBtn.addEventListener('click', () => {
-      const additions = catalog.slice(0, 6).map((item) => ({
+      const additions = catalog.slice(0, 200).map((item) => ({
         text: [item.name, item.price ? `${item.price}` : ''].filter(Boolean).join(' '),
         imageUrl: item.imageUrl || '',
       }));
@@ -1247,13 +1285,17 @@ export function renderCalendarAndQueue({ campaign, social, apiPost, toast, loadS
 
       const subParts = [`Kênh: ${fp ? fp.name : p.platform}`];
       if (p.mediaUrls?.length) subParts.push('Có ảnh');
-      if (p.comments?.length) subParts.push(`${p.comments.length} bình luận`);
+      const cmtStatusTxt = formatCommentProgressBadge(p);
+      if (cmtStatusTxt) subParts.push(cmtStatusTxt);
       if (p.status === 'published') {
         if (early) subParts.push(`Lịch gốc: ${formatShortDt(p.scheduledAt)} (${formatEarlyDelta(p.scheduledAt, p.publishedAt)})`);
         else if (p.publishedAt) subParts.push(`Lúc ${formatShortDt(p.publishedAt)}`);
         subParts.push(fbOk ? `FB ID: ${p.externalPostId}` : 'Qua Make Webhook (chưa có ID FB trả về)');
       }
       item.append(rHead, el('div', 'mkt-muted', subParts.join(' · ')));
+      if (p.commentProgress?.paused > 0 && p.commentProgress?.lastError) {
+        item.append(el('div', 'mkt-banner mkt-banner--warn', `Rải bình luận đang tạm dừng: ${p.commentProgress.lastError}`));
+      }
       if (p.lastError) item.append(el('div', 'mkt-path', `Lỗi: ${p.lastError} (${p.retryCount}/${p.maxRetries})`));
 
       // Expandable inline detail viewer
@@ -1316,6 +1358,7 @@ export function renderCalendarAndQueue({ campaign, social, apiPost, toast, loadS
         detBtn.replaceChildren(withIcon('eye', detailBox.hidden ? 'Xem chi tiết' : 'Thu gọn'));
       });
       row.append(detBtn);
+      appendCommentProgressControls(row, p, { apiPost, toast, loadState });
 
       if (['approved', 'scheduled', 'pending_approval'].includes(p.status)) {
         const pb = el('button', 'btn btn--confirm btn--sm');

@@ -253,7 +253,7 @@ export function buildSocialPostsFromDeliverables({
       const fallbackCmtLink = String(fields.commentLink || campaign.commentLink || fields.ctaLink || p.ctaLink || '').trim();
       if (shouldSeed && !comments.length) {
         const sourceItems = customSeedItems.length ? customSeedItems : catalog;
-        comments = sourceItems.slice(0, 6).map((c) => {
+        comments = sourceItems.slice(0, 200).map((c) => {
           const itemLink = String(c.link || fallbackCmtLink || '').trim();
           const priceStr = [c.price, c.unit].filter(Boolean).join('/');
           const base = [c.name, priceStr].filter(Boolean).join(' — ');

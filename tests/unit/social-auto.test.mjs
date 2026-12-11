@@ -641,3 +641,151 @@ test('Recurring schedule persists postStyle (photo / color_comments / text) and 
     await fsp.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('80-product comment seeding preserves all items and drips slowly to Facebook with spam-block auto-pause', async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'social-80-drip-'));
+  const postedComments = [];
+  let triggerSpamBlockOnCount = 0;
+
+  const mockGraph = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      if (req.method === 'POST' && reqUrl.pathname.endsWith('/feed')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: '999000_12345' }));
+        return;
+      }
+      if (req.method === 'POST' && reqUrl.pathname.endsWith('/comments')) {
+        if (triggerSpamBlockOnCount > 0 && postedComments.length >= triggerSpamBlockOnCount) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Temporarily blocked from performing this action.', code: 368 } }));
+          return;
+        }
+        const params = new URLSearchParams(rawBody);
+        postedComments.push({ message: params.get('message') || '', time: Date.now() });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: `cmt_${postedComments.length}` }));
+        return;
+      }
+      res.writeHead(404).end('{}');
+    });
+  });
+
+  await new Promise((r) => mockGraph.listen(0, '127.0.0.1', r));
+  const { port } = mockGraph.address();
+  const prevBase = process.env.OFFICE_FB_GRAPH_BASE;
+  process.env.OFFICE_FB_GRAPH_BASE = `http://127.0.0.1:${port}/v21.0`;
+
+  let agency = null;
+  try {
+    agency = createMarketingAgency({
+      rootDir: dir,
+      dataDir: path.join(dir, 'data'),
+      sessions: new Map(),
+      newSession: makeSessFactory(),
+      pub: (s) => s,
+      broadcast: () => {},
+      chat: { say: () => {}, system: () => {} },
+      pushFeed: () => {},
+      stats: { prompts: 0 },
+      commentPacing: {
+        initialDelayMs: 5,
+        minDelayMs: 10,
+        maxDelayMs: 15,
+        batchSize: 10,
+        batchPauseMinMs: 20,
+        batchPauseMaxMs: 25,
+      },
+    });
+    agency.init({ startScheduler: false });
+
+    const fp = agency.saveFanpage({
+      name: 'Page Test 80 SP',
+      platform: 'facebook',
+      pageId: '999000',
+      accessToken: 'EAAG-test-token-80',
+      roleScope: 'publisher',
+    });
+    assert.equal(fp.ok, true);
+
+    const eightyProducts = Array.from({ length: 80 }, (_, idx) => ({
+      name: `Sản phẩm ${String(idx + 1).padStart(2, '0')}`,
+      price: `${20 + idx}.000`,
+      unit: 'cái',
+      link: `https://shopee.vn/sp-${idx + 1}`,
+    }));
+
+    const pubRes = await agency.publishDirectFromWizard({
+      fanpageIds: [fp.fanpage.id],
+      postStyle: 'text',
+      seedComments: true,
+      commentProducts: eightyProducts,
+      prompt: 'Bài đăng test rải 80 bình luận từ từ',
+      body: 'Bài đăng test rải 80 bình luận từ từ',
+      useExactBody: true,
+    });
+
+    assert.equal(pubRes.ok, true);
+    assert.equal(pubRes.publishedCount, 1);
+    // Main post returns immediately while all 80 comments are queued safely in background!
+    assert.equal(pubRes.queuedCommentsCount, 80);
+    assert.equal(postedComments.length, 0);
+
+    const createdPost = pubRes.social.posts.find((p) => p.externalPostId === '999000_12345');
+    assert.ok(createdPost);
+    assert.equal(createdPost.comments.length, 80);
+    assert.equal(createdPost.commentProgress.total, 80);
+    assert.equal(createdPost.commentProgress.pending, 80);
+    assert.equal(createdPost.commentProgress.sent, 0);
+
+    // Even if we pass a far-future timestamp, each tick sends at most 1 comment per Fanpage to prevent bursts.
+    let fakeNow = Date.now() + 1_000_000;
+    for (let step = 0; step < 5; step++) {
+      await agency.processCommentQueue(fakeNow);
+      fakeNow += 100;
+    }
+    assert.equal(postedComments.length, 5);
+    assert.match(postedComments[0].message, /Sản phẩm 01/);
+    assert.match(postedComments[4].message, /Sản phẩm 05/);
+
+    // Simulate Facebook spam-block (code 368) on the 6th comment -> must immediately auto-pause remaining 75!
+    triggerSpamBlockOnCount = 5;
+    await agency.processCommentQueue(fakeNow);
+    assert.equal(postedComments.length, 5);
+
+    const pausedPost = agency.getSocialState().posts.find((p) => p.id === createdPost.id);
+    assert.equal(pausedPost.commentProgress.sent, 5);
+    assert.equal(pausedPost.commentProgress.pending, 0);
+    assert.equal(pausedPost.commentProgress.paused, 75);
+    assert.match(pausedPost.commentProgress.lastError, /368/);
+
+    // Clear spam block, resume, and verify remaining 75 comments finish cleanly.
+    triggerSpamBlockOnCount = 0;
+    const resumed = agency.resumePostComments(createdPost.id);
+    assert.equal(resumed.ok, true);
+    assert.equal(resumed.resumedCount, 75);
+
+    fakeNow = Date.now() + 10_000;
+    for (let i = 0; i < 80; i++) {
+      await agency.processCommentQueue(fakeNow);
+      fakeNow += 50;
+    }
+    assert.equal(postedComments.length, 80);
+    assert.match(postedComments[79].message, /Sản phẩm 80/);
+
+    const finalPost = agency.getSocialState().posts.find((p) => p.id === createdPost.id);
+    assert.equal(finalPost.commentProgress.sent, 80);
+    assert.equal(finalPost.commentProgress.pending, 0);
+    assert.equal(finalPost.commentProgress.paused, 0);
+    assert.equal(finalPost.commentProgress.failed, 0);
+  } finally {
+    if (prevBase === undefined) delete process.env.OFFICE_FB_GRAPH_BASE;
+    else process.env.OFFICE_FB_GRAPH_BASE = prevBase;
+    agency?.close?.();
+    await new Promise((r) => mockGraph.close(r));
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});

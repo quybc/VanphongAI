@@ -4,6 +4,8 @@ import path from 'node:path';
 import { normalizePostComments, PUBLISH_ROLES } from './store.mjs';
 
 const FB_PERM_CODES = new Set([10, 102, 190, 200, 368]);
+const FB_SPAM_BLOCK_CODES = new Set([368]);
+const FB_RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
 
 function isPermanentHttpError(status, errJson) {
   const code = Number(errJson?.error?.code || errJson?.code || 0);
@@ -52,6 +54,8 @@ async function fetchJson(url, opts = {}, timeoutMs = 25_000) {
     err.code = Number(data?.error?.code || data?.code || 0);
     err.permanent = isPermanentHttpError(res.status, data);
     err.authExpired = res.status === 401 || [190, 102, 10, 200].includes(err.code);
+    err.spamBlocked = FB_SPAM_BLOCK_CODES.has(err.code);
+    err.rateLimited = res.status === 429 || FB_RATE_LIMIT_CODES.has(err.code);
     throw err;
   }
   return data || {};
@@ -85,8 +89,42 @@ async function readLocalMediaFile(rawUrl, rootDir) {
   }
 }
 
+/** Publishes a single product comment (with optional image) under an existing Facebook post. */
+export async function publishFacebookComment({ externalPostId, fanpage, comment, rootDir = '' }) {
+  if (!externalPostId || !fanpage?.access_token) {
+    const err = new Error('Thiếu externalPostId hoặc Access Token để gửi bình luận.');
+    err.permanent = true;
+    throw err;
+  }
+  const base = graphBase(fanpage);
+  const text = String(comment?.text || '').trim();
+  const rawImg = String(comment?.rawImageUrl || comment?.imageUrl || '').trim();
+  const pubImg = toPublicMediaUrl(rawImg);
+  if (!text && !rawImg && !pubImg) return { skipped: true, id: '' };
+
+  const localCmt = await readLocalMediaFile(rawImg, rootDir);
+  if (localCmt) {
+    const cForm = new FormData();
+    cForm.append('source', new Blob([localCmt.buf], { type: localCmt.mime }), localCmt.fileName);
+    if (text) cForm.append('message', text);
+    cForm.append('access_token', fanpage.access_token);
+    return fetchJson(`${base}/${encodeURIComponent(externalPostId)}/comments`, {
+      method: 'POST',
+      body: cForm,
+    });
+  }
+  const cParams = new URLSearchParams({ access_token: fanpage.access_token });
+  if (text) cParams.set('message', text);
+  if (pubImg) cParams.set('attachment_url', pubImg);
+  return fetchJson(`${base}/${encodeURIComponent(externalPostId)}/comments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: cParams,
+  });
+}
+
 /** Publishes a post to the configured Official Platform API (or Webhook bridge) with idempotency key. */
-export async function dispatchToOfficialApi({ post, fanpage, rootDir = '' }) {
+export async function dispatchToOfficialApi({ post, fanpage, rootDir = '', deferComments = false }) {
   if (!fanpage) {
     const err = new Error('Chưa gắn Fanpage hợp lệ cho bài đăng này.');
     err.permanent = true;
@@ -249,32 +287,23 @@ export async function dispatchToOfficialApi({ post, fanpage, rootDir = '' }) {
       }
     }
 
-    // Sequentially publish product comments under the created Facebook post when provided.
+    // Either defer comments to the anti-spam background drip queue or publish sequentially.
     if (pid && comments.length) {
+      if (deferComments) {
+        return {
+          externalPostId: pid,
+          externalUrl: `https://www.facebook.com/${pid.replace('_', '/posts/')}`,
+          pendingComments: comments,
+        };
+      }
       for (const c of comments) {
         if (!c.text && !c.imageUrl && !c.rawImageUrl) continue;
         try {
-          const localCmt = await readLocalMediaFile(c.rawImageUrl, rootDir);
-          if (localCmt) {
-            const cForm = new FormData();
-            cForm.append('source', new Blob([localCmt.buf], { type: localCmt.mime }), localCmt.fileName);
-            if (c.text) cForm.append('message', c.text);
-            cForm.append('access_token', fanpage.access_token);
-            await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
-              method: 'POST',
-              body: cForm,
-            });
-          } else {
-            const cParams = new URLSearchParams({ access_token: fanpage.access_token });
-            if (c.text) cParams.set('message', c.text);
-            if (c.imageUrl) cParams.set('attachment_url', c.imageUrl);
-            await fetchJson(`${base}/${encodeURIComponent(pid)}/comments`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: cParams,
-            });
-          }
-        } catch { /* non-fatal per comment so primary published ID is preserved */ }
+          await publishFacebookComment({ externalPostId: pid, fanpage, comment: c, rootDir });
+        } catch (err) {
+          if (err?.spamBlocked || err?.authExpired) break;
+          /* non-fatal per comment so primary published ID is preserved */
+        }
       }
     }
 

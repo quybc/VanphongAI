@@ -6,8 +6,8 @@ import { ALL_DEPTS, DEPT_BY_ID, DIVISIONS, DIVISION_BY_ID, buildLeadReviewPrompt
 import { createLlmConfig, generateDeliverable, generatePostVariants as generateLlmPostVariants } from './llm.mjs';
 import { buildDeptSkillsContext, listMarketingSkills } from './skills.mjs';
 import { createCompanyDataStore } from './company-data.mjs';
-import { createSocialStore } from '../social/store.mjs';
-import { dispatchToOfficialApi, fetchOfficialMetrics, retryBackoffMs } from '../social/publisher.mjs';
+import { createSocialStore, MAX_POST_COMMENTS } from '../social/store.mjs';
+import { dispatchToOfficialApi, fetchOfficialMetrics, publishFacebookComment, retryBackoffMs } from '../social/publisher.mjs';
 import { renderColorCardPng } from '../social/color-card.mjs';
 import { buildSocialPostsFromDeliverables, computeFanpageSlots, extractProductCatalog } from '../social/parser.mjs';
 import { createFacebookOAuthManager, META_REQUIRED_SCOPES, META_SCOPE_DESCRIPTIONS } from '../social/facebook-oauth.mjs';
@@ -86,8 +86,22 @@ function clipText(s, max = 3500) {
   return str.length > max ? str.slice(0, max) + '\n…' : str;
 }
 
+function sanitizeCommentProducts(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, MAX_POST_COMMENTS)
+    .map((p) => ({
+      name: String(p?.name || '').trim().slice(0, 120),
+      price: String(p?.price || '').trim().slice(0, 40),
+      unit: String(p?.unit || '').trim().slice(0, 40),
+      imageUrl: String(p?.imageUrl || '').trim().slice(0, 400),
+      link: String(p?.link || '').trim().slice(0, 400),
+    }))
+    .filter((p) => p.name);
+}
+
 /** Creates the 7-Department AI Company manager wired into My Office state and SSE broadcast. */
-export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, pub, broadcast, chat, pushFeed, stats }) {
+export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, pub, broadcast, chat, pushFeed, stats, commentPacing = null }) {
   const campaignsDir = path.join(rootDir, 'campaigns');
   const schedulesFile = path.join(dataDir, 'marketing-schedules.json');
   const llmConfig = createLlmConfig({ rootDir, dataDir });
@@ -95,9 +109,12 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
   let socialStore = null;
   let fbOAuth = null;
   let closed = false;
+  let schedulerStarted = false;
   const campaigns = new Map();
   let schedules = [];
   let schedTimer = null;
+  let commentTimer = null;
+  let commentTickBusy = false;
   const logs = new Map();
   let seq = 1;
 
@@ -453,7 +470,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     const contentMd = await readDeptFile(campaign, 'auto_content');
     const designMd = await readDeptFile(campaign, 'auto_design');
     const qcMd = await readDeptFile(campaign, 'auto_qc');
-    const companyDataMd = companyData.buildContextBlock({ maxChars: 6000 });
+    const companyDataMd = companyData.buildContextBlock({ maxChars: 100_000 });
 
     const built = buildSocialPostsFromDeliverables({
       campaign,
@@ -736,7 +753,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       bgColor: String(input?.bgColor || '').trim().slice(0, 32),
       seedComments: typeof input?.seedComments === 'boolean' ? input.seedComments : null,
       commentLink: String(input?.commentLink || '').trim().slice(0, 400),
-      commentProducts: Array.isArray(input?.commentProducts) ? input.commentProducts.slice(0, 8) : [],
+      commentProducts: sanitizeCommentProducts(input?.commentProducts),
       contentType: String(input?.contentType || '').trim().slice(0, 120),
       postCount: Number(input?.postCount) > 0 ? Math.min(30, Number(input.postCount)) : 0,
       startDate: String(input?.startDate || '').trim().slice(0, 20),
@@ -988,15 +1005,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     const bgColor = postStyle === 'color_comments' ? (String(input?.bgColor || '#D80027').trim().slice(0, 32) || '#D80027') : '';
     const seedComments = typeof input?.seedComments === 'boolean' ? input.seedComments : postStyle === 'color_comments';
     const commentLink = String(input?.commentLink || '').trim().slice(0, 400);
-    const commentProducts = Array.isArray(input?.commentProducts)
-      ? input.commentProducts.slice(0, 8).map((p) => ({
-        name: String(p?.name || '').trim().slice(0, 120),
-        price: String(p?.price || '').trim().slice(0, 40),
-        unit: String(p?.unit || '').trim().slice(0, 40),
-        imageUrl: String(p?.imageUrl || '').trim().slice(0, 400),
-        link: String(p?.link || '').trim().slice(0, 400),
-      })).filter((p) => p.name)
-      : [];
+    const commentProducts = sanitizeCommentProducts(input?.commentProducts);
     const contentType = String(input?.contentType || '').trim().slice(0, 120);
     const tone = String(input?.tone || '').trim().slice(0, 120);
     const seoKeywords = String(input?.seoKeywords || '').trim().slice(0, 300);
@@ -1273,11 +1282,34 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
         const cardUrl = await renderColorCardPng({ rootDir, postId: post.id, text: post.body, bgColor: post.bgColor });
         if (cardUrl) postToSend = { ...post, body: '', hashtags: '', mediaUrls: [cardUrl] };
       }
-      const res = await dispatchToOfficialApi({ post: postToSend, fanpage, rootDir });
+      const res = await dispatchToOfficialApi({ post: postToSend, fanpage, rootDir, deferComments: true });
       const updated = store.markPublished(post.id, res, actor);
+      let queuedCommentsCount = 0;
+      if (Array.isArray(res.pendingComments) && res.pendingComments.length) {
+        const queued = store.enqueueCommentJobs({
+          postId: post.id,
+          fanpageId: post.fanpageId,
+          externalPostId: res.externalPostId,
+          comments: res.pendingComments,
+          pacing: commentPacing || {},
+        });
+        queuedCommentsCount = queued.length;
+        if (queuedCommentsCount > 0) {
+          store.logActivity({
+            campaignId: post.campaignId,
+            postId: post.id,
+            fanpageId: post.fanpageId,
+            actor,
+            action: 'comments.queued',
+            detail: `Đã xếp hàng rải từ từ ${queuedCommentsCount} bình luận chống spam Facebook (~12–20s/cmt, nghỉ ~1 phút mỗi 10 cmt).`,
+            level: 'info',
+          });
+          if (schedulerStarted) scheduleNextCommentTick(1000);
+        }
+      }
       broadcastCampaigns();
       completeAnalyticsAndCeoReport(post.campaignId).catch(() => {});
-      return { ok: true, post: updated, social: getSocialState() };
+      return { ok: true, post: store.getPost(post.id) || updated, queuedCommentsCount, social: getSocialState() };
     } catch (err) {
       const permanent = !!err?.permanent;
       const backoffMs = retryBackoffMs(post.retryCount || 0);
@@ -1319,6 +1351,137 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     return { ...saved, social: getSocialState() };
   }
 
+  function scheduleNextCommentTick(delayOverrideMs = null) {
+    if (closed || !schedulerStarted) return;
+    if (commentTimer) { clearTimeout(commentTimer); commentTimer = null; }
+    const store = ensureSocialStore();
+    const nextAt = store.getNextPendingCommentAt();
+    if (!nextAt) return;
+    const waitMs = delayOverrideMs !== null
+      ? Math.max(50, delayOverrideMs)
+      : Math.max(500, Math.min(30_000, nextAt - Date.now() + 200));
+    commentTimer = setTimeout(() => {
+      commentTimer = null;
+      processCommentQueue().catch(() => {});
+    }, waitMs);
+    commentTimer.unref?.();
+  }
+
+  async function processCommentQueue(now = Date.now()) {
+    if (closed || commentTickBusy) return [];
+    commentTickBusy = true;
+    const results = [];
+    try {
+      const store = ensureSocialStore();
+      const minGapMs = commentPacing?.minDelayMs;
+      const due = store.listDueCommentJobs(now, minGapMs);
+      let shouldBroadcast = false;
+      for (const job of due) {
+        if (closed) break;
+        const fanpage = store.getFanpageSecret(job.fanpageId);
+        if (!fanpage || !fanpage.enabled || !fanpage.access_token) {
+          store.pauseCommentJobs(job.postId, 'Fanpage đã tắt hoặc thiếu Access Token — tạm dừng rải bình luận.', 'auto_shield');
+          shouldBroadcast = true;
+          results.push({ id: job.id, postId: job.postId, ok: false, paused: true });
+          continue;
+        }
+        try {
+          const sentRes = await publishFacebookComment({
+            externalPostId: job.externalPostId,
+            fanpage,
+            comment: job,
+            rootDir,
+          });
+          store.markCommentJobSent(job.id, String(sentRes?.id || ''), Date.now(), minGapMs);
+          const prog = store.getCommentProgressMap([job.postId]).get(job.postId);
+          if (prog && prog.pending === 0 && prog.paused === 0) {
+            store.logActivity({
+              postId: job.postId,
+              fanpageId: job.fanpageId,
+              actor: 'auto_commenter',
+              action: 'comments.completed',
+              detail: `Hoàn tất rải ${prog.sent}/${prog.total} bình luận dưới bài Facebook${prog.failed ? ` (${prog.failed} bình luận lỗi)` : ''}.`,
+              level: prog.failed ? 'warn' : 'success',
+            });
+            shouldBroadcast = true;
+          } else if (prog && prog.sent % 5 === 0) {
+            store.logActivity({
+              postId: job.postId,
+              fanpageId: job.fanpageId,
+              actor: 'auto_commenter',
+              action: 'comments.progress',
+              detail: `Đang rải từ từ: ${prog.sent}/${prog.total} bình luận sản phẩm...`,
+              level: 'info',
+            });
+            shouldBroadcast = true;
+          }
+          results.push({ id: job.id, postId: job.postId, ok: true, commentIndex: job.commentIndex });
+        } catch (err) {
+          if (err?.spamBlocked) {
+            store.pauseCommentJobs(
+              job.postId,
+              `Facebook cảnh báo giới hạn thao tác (code ${err.code || 368}) — tự động tạm dừng để bảo vệ Page.`,
+              'auto_shield',
+            );
+            shouldBroadcast = true;
+          } else if (err?.authExpired) {
+            store.pauseCommentJobs(job.postId, `Token Facebook hết hạn hoặc thu hồi: ${err.message}`, 'auto_shield');
+            if (fanpage.account_id) {
+              const status = err.code === 190 ? 'expired' : 'revoked';
+              store.markAccountStatus(fanpage.account_id, status, err.message);
+              await pauseSchedulesForExpiredAccount(fanpage.account_id, err.message);
+            }
+            shouldBroadcast = true;
+          } else if (err?.rateLimited || !err?.permanent) {
+            const backoffTable = [5 * 60_000, 15 * 60_000, 30 * 60_000];
+            const backoffMs = backoffTable[Math.min(job.retryCount || 0, backoffTable.length - 1)];
+            const retryRes = store.markCommentJobRetry(job.id, err?.message || 'Rate limit', backoffMs);
+            store.logActivity({
+              postId: job.postId,
+              fanpageId: job.fanpageId,
+              actor: 'auto_commenter',
+              action: retryRes.exhausted ? 'comments.item_failed' : 'comments.backoff',
+              detail: `Bình luận #${job.commentIndex} tạm hoãn (${err?.message || 'giới hạn tốc độ'}) — chờ nghỉ ${Math.round(backoffMs / 60_000)} phút để tránh spam.`,
+              level: 'warn',
+            });
+            shouldBroadcast = true;
+          } else {
+            store.markCommentJobFailed(job.id, err?.message || 'Lỗi bình luận');
+            store.logActivity({
+              postId: job.postId,
+              fanpageId: job.fanpageId,
+              actor: 'auto_commenter',
+              action: 'comments.item_failed',
+              detail: `Bỏ qua bình luận #${job.commentIndex} (${err?.message || 'lỗi dữ liệu'}) và tiếp tục các món còn lại.`,
+              level: 'warn',
+            });
+          }
+          results.push({ id: job.id, postId: job.postId, ok: false, error: err?.message || 'Error' });
+        }
+      }
+      if (shouldBroadcast) broadcastCampaigns();
+    } finally {
+      commentTickBusy = false;
+      if (!closed && schedulerStarted) scheduleNextCommentTick();
+    }
+    return results;
+  }
+
+  function pausePostComments(postId, actor = 'director') {
+    const r = ensureSocialStore().pauseCommentJobs(postId, 'Tạm dừng thủ công theo yêu cầu Giám đốc.', actor);
+    if (r.ok) broadcastCampaigns();
+    return { ...r, social: getSocialState() };
+  }
+
+  function resumePostComments(postId, actor = 'director') {
+    const r = ensureSocialStore().resumeCommentJobs(postId, actor, Date.now(), commentPacing || {});
+    if (r.ok) {
+      if (schedulerStarted) scheduleNextCommentTick(500);
+      broadcastCampaigns();
+    }
+    return { ...r, social: getSocialState() };
+  }
+
   async function processPublishQueue(now = Date.now()) {
     const store = ensureSocialStore();
     const due = store.listDueForPublish(now);
@@ -1353,11 +1516,13 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     loadSchedules();
     ensureDepartmentSessions();
     if (startScheduler && !schedTimer) {
+      schedulerStarted = true;
       schedTimer = setInterval(() => {
         checkSchedules().catch(() => {});
         processPublishQueue().catch(() => {});
       }, 30_000);
       schedTimer.unref?.();
+      scheduleNextCommentTick(2000);
     }
   }
 
@@ -1461,7 +1626,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       : (mediaSpec ? [mediaSpec] : []);
     const seedComments = typeof input?.seedComments === 'boolean' ? input.seedComments : postStyle === 'color_comments';
     const commentLink = String(input?.commentLink || '').trim().slice(0, 400);
-    const commentProducts = Array.isArray(input?.commentProducts) ? input.commentProducts.slice(0, 8) : [];
+    const commentProducts = sanitizeCommentProducts(input?.commentProducts);
 
     const allFanpages = store.listFanpages();
     const selectedPages = validated.fanpageIds?.length
@@ -1527,7 +1692,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     await saveCampaign(campaign);
     store.upsertCampaignMeta(id, { paused: false, approvalMode: 'manual', fanpageIds: briefFields.fanpageIds, briefFields });
 
-    const companyDataMd = companyData.buildContextBlock({ maxChars: 6000 });
+    const companyDataMd = companyData.buildContextBlock({ maxChars: 100_000 });
     const contentMd = `## [POST-01] ${title}\n${body}${hashtags ? `\n${hashtags}` : ''}`;
     const built = buildSocialPostsFromDeliverables({
       campaign,
@@ -1546,12 +1711,14 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     }
     broadcastCampaigns();
     const okCount = results.filter((r) => r.ok).length;
+    const queuedCommentsCount = results.reduce((sum, r) => sum + (Number(r.queuedCommentsCount) || 0), 0);
     const firstErr = results.find((r) => !r.ok)?.error || '';
     return {
       ok: okCount > 0,
       campaign,
       results,
       publishedCount: okCount,
+      queuedCommentsCount,
       error: okCount ? '' : (firstErr || 'Không xuất bản được bài'),
       social: getSocialState(),
     };
@@ -1682,9 +1849,14 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     retrySocialPost,
     syncPostMetrics,
     processPublishQueue,
+    processCommentQueue,
+    pausePostComments,
+    resumePostComments,
     close: () => {
       closed = true;
+      schedulerStarted = false;
       if (schedTimer) { clearInterval(schedTimer); schedTimer = null; }
+      if (commentTimer) { clearTimeout(commentTimer); commentTimer = null; }
       socialStore?.close?.();
       socialStore = null;
     },
