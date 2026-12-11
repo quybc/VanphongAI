@@ -56,7 +56,7 @@ import { createMarketingAgency } from './marketing/agency.mjs';
 import { createAccountStore } from './auth/accounts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = Number(process.env.OFFICE_PORT || process.env.PORT) || 4310;
+const PORT = Number(process.env.PORT || process.env.OFFICE_PORT) || 4310;
 // Only this Mac by default; `my-office start --lan` (or OFFICE_HOST=0.0.0.0, or cloud PORT) opens it to the network.
 const HOST = process.env.OFFICE_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 const HOME = os.homedir();
