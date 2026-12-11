@@ -740,6 +740,33 @@ export function createSocialStore(dataDir) {
     return row || { publishedCount: 0, impressions: 0, reach: 0, likes: 0, comments: 0, shares: 0, clicks: 0, orders: 0, revenue: 0 };
   }
 
+  function upsertEnvLocal(rootDir, entries) {
+    if (!rootDir) return;
+    const envPath = path.join(rootDir, '.env.local');
+    let lines = [];
+    try { lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/); } catch { lines = []; }
+    const remaining = new Map(Object.entries(entries).filter(([, v]) => v !== undefined));
+    const updated = lines.map((line) => {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
+      if (m && remaining.has(m[1])) {
+        const val = String(remaining.get(m[1]) || '').replace(/[\r\n]/g, '');
+        remaining.delete(m[1]);
+        process.env[m[1]] = val;
+        return `${m[1]}=${val}`;
+      }
+      return line;
+    });
+    for (const [k, v] of remaining.entries()) {
+      const val = String(v || '').replace(/[\r\n]/g, '');
+      process.env[k] = val;
+      updated.push(`${k}=${val}`);
+    }
+    const content = `${updated.filter((l, i, arr) => i < arr.length - 1 || l !== '').join('\n')}\n`;
+    const tmp = `${envPath}.tmp`;
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, envPath);
+  }
+
   function getMetaAppConfigSecret({ rootDir = '' } = {}) {
     const envVars = {
       ...(rootDir ? parseEnvFile(path.join(rootDir, '.env')) : {}),
@@ -747,10 +774,10 @@ export function createSocialStore(dataDir) {
       ...process.env,
     };
     const row = db.prepare("SELECT * FROM oauth_apps WHERE provider = 'facebook'").get();
-    const appId = String(row?.app_id || envVars.META_APP_ID || envVars.FACEBOOK_APP_ID || '').trim();
-    const appSecret = String(row?.app_secret || envVars.META_APP_SECRET || envVars.FACEBOOK_APP_SECRET || '').trim();
-    const redirectUri = String(row?.redirect_uri || envVars.META_REDIRECT_URI || '').trim();
-    const apiVersion = String(row?.api_version || envVars.META_API_VERSION || 'v21.0').trim() || 'v21.0';
+    const appId = String(envVars.META_APP_ID || envVars.FACEBOOK_APP_ID || row?.app_id || '').trim();
+    const appSecret = String(envVars.META_APP_SECRET || envVars.FACEBOOK_APP_SECRET || row?.app_secret || '').trim();
+    const redirectUri = String(envVars.META_REDIRECT_URI || row?.redirect_uri || '').trim();
+    const apiVersion = String(envVars.META_API_VERSION || row?.api_version || 'v21.0').trim() || 'v21.0';
     return { appId, appSecret, redirectUri, apiVersion };
   }
 
@@ -763,17 +790,28 @@ export function createSocialStore(dataDir) {
       redirectUri: cfg.redirectUri,
       apiVersion: cfg.apiVersion,
       configured: !!(cfg.appId && cfg.appSecret),
+      storedInEnv: !!(rootDir && fs.existsSync(path.join(rootDir, '.env.local'))),
     };
   }
 
   function saveMetaAppConfig(input = {}, { rootDir = '' } = {}) {
-    const cur = db.prepare("SELECT * FROM oauth_apps WHERE provider = 'facebook'").get();
+    const cur = getMetaAppConfigSecret({ rootDir });
     const now = Date.now();
-    const appId = typeof input.appId === 'string' ? input.appId.trim() : (cur?.app_id || '');
+    const appId = typeof input.appId === 'string' ? input.appId.trim() : cur.appId;
     const rawSecret = typeof input.appSecret === 'string' ? input.appSecret.trim() : '';
-    const appSecret = !rawSecret || rawSecret.includes('••••') ? (cur?.app_secret || '') : rawSecret;
-    const redirectUri = typeof input.redirectUri === 'string' ? input.redirectUri.trim() : (cur?.redirect_uri || '');
-    const apiVersion = typeof input.apiVersion === 'string' && input.apiVersion.trim() ? input.apiVersion.trim() : (cur?.api_version || 'v21.0');
+    const appSecret = !rawSecret || rawSecret.includes('••••') ? cur.appSecret : rawSecret;
+    const redirectUri = typeof input.redirectUri === 'string' ? input.redirectUri.trim() : cur.redirectUri;
+    const apiVersion = typeof input.apiVersion === 'string' && input.apiVersion.trim() ? input.apiVersion.trim() : (cur.apiVersion || 'v21.0');
+    if (rootDir) {
+      upsertEnvLocal(rootDir, {
+        META_APP_ID: appId,
+        META_APP_SECRET: appSecret,
+        ...(redirectUri ? { META_REDIRECT_URI: redirectUri } : {}),
+        META_API_VERSION: apiVersion,
+      });
+    }
+    // Keep only non-secret metadata in SQLite when .env.local is available.
+    const dbSecret = rootDir ? '' : appSecret;
     db.prepare(`
       INSERT INTO oauth_apps (provider, app_id, app_secret, redirect_uri, api_version, updated_at)
       VALUES ('facebook', ?, ?, ?, ?, ?)
@@ -783,8 +821,8 @@ export function createSocialStore(dataDir) {
         redirect_uri = excluded.redirect_uri,
         api_version = excluded.api_version,
         updated_at = excluded.updated_at
-    `).run(appId, appSecret, redirectUri, apiVersion, now);
-    logActivity({ actor: 'director', action: 'meta_app.updated', detail: `Cập nhật Meta App ID (${appId || 'trống'})` });
+    `).run(appId, dbSecret, redirectUri, apiVersion, now);
+    logActivity({ actor: 'director', action: 'meta_app.updated', detail: `Cập nhật Meta App ID (${appId || 'trống'}) vào .env.local` });
     return { ok: true, metaApp: pubMetaAppConfig({ rootDir }) };
   }
 

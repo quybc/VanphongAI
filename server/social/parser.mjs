@@ -229,6 +229,7 @@ export function buildSocialPostsFromDeliverables({
       const isImg = (u) => /^(https?:\/\/|\/api\/marketing\/data\/image\?)/i.test(String(u || '').trim());
       const mediaUrls = []
         .concat(Array.isArray(p.mediaUrls) ? p.mediaUrls : [])
+        .concat(Array.isArray(fields.mediaUrls) ? fields.mediaUrls : [])
         .concat(fields.mediaSpec && isImg(fields.mediaSpec) ? [fields.mediaSpec.trim()] : [])
         .concat(matchedCatalog?.imageUrl ? [matchedCatalog.imageUrl] : []);
       const dedupMedia = [...new Set(mediaUrls.filter(Boolean))];

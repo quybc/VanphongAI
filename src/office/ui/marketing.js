@@ -8,7 +8,7 @@ import { closeMac } from './mac-drawer.js';
 import { DEMO } from '../demo/demo.js';
 import { icon, withIcon } from './icons.js';
 import { renderProductCatalogCard, parseProductTableRows, SHOP_VOICE_PRESET } from './company-data-ui.js';
-import { renderApprovalCenter, renderCalendarAndQueue, renderFanpageManager, renderReportsAndLogs, renderSocialAutoCampaignForm, renderSocialConnectionCard } from './social-auto.js';
+import { renderApprovalCenter, renderFanpageManager, renderReportsAndLogs, renderSocialAutoCampaignForm, renderSocialConnectionCard } from './social-auto.js';
 
 const q = () => (TOKEN ? `?k=${encodeURIComponent(TOKEN)}` : '');
 const STATUS_TEXT = {
@@ -107,6 +107,166 @@ async function apiPost(path, body) {
 const runMeterState = new Map();
 let directHistPage = 1;
 const DIRECT_HIST_PAGE_SIZE = 3;
+let pendingRerunPost = null;
+let calPostGroup = 'instant'; // 'instant' | 'scheduled'
+let calPostPage = 1;
+const CAL_POST_PAGE_SIZE = 4;
+
+function makeProdThumb(item, cls = 'mkt-xprod-thumb') {
+  if (item?.imageUrl) {
+    const img = el('img', cls);
+    img.src = item.imageUrl;
+    img.alt = item.name || '';
+    return img;
+  }
+  const box = el('div', cls);
+  box.append(icon(item ? 'image' : 'sparkle'));
+  return box;
+}
+
+function openProductPickerModal({ title, catalog, multi = false, selectedKeys = [], allowAuto = false, onConfirm, onEditCatalog }) {
+  const picked = new Set(selectedKeys);
+  const backdrop = el('div', 'mkt-modal-backdrop');
+  const modal = el('div', 'mkt-modal');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+
+  const head = el('div', 'mkt-modal-head');
+  const hTitle = el('h3', 'mkt-title mkt-title-ic');
+  hTitle.append(withIcon('database', title));
+  const closeBtn = el('button', 'btn btn--sm');
+  closeBtn.type = 'button';
+  closeBtn.append(icon('x'));
+  head.append(hTitle, closeBtn);
+
+  const tools = el('div', 'mkt-modal-tools');
+  const searchInp = el('input', 'mkt-modal-search');
+  searchInp.type = 'search';
+  searchInp.placeholder = `Tìm nhanh trong ${catalog.length} sản phẩm (tên, mã SKU, giá)…`;
+  searchInp.addEventListener('keydown', (e) => e.stopPropagation());
+  const countLbl = el('span', 'mkt-muted', '');
+  tools.append(searchInp, countLbl);
+
+  const bulkRow = el('div', 'mkt-row');
+  if (multi) {
+    const selAllBtn = el('button', 'btn btn--sm', 'Chọn tất cả đang lọc');
+    selAllBtn.type = 'button';
+    const clrAllBtn = el('button', 'btn btn--sm', 'Bỏ chọn hết');
+    clrAllBtn.type = 'button';
+    bulkRow.append(selAllBtn, clrAllBtn);
+    selAllBtn.addEventListener('click', () => {
+      for (const item of getFiltered()) picked.add(item.sku || item.name);
+      renderList();
+    });
+    clrAllBtn.addEventListener('click', () => {
+      picked.clear();
+      renderList();
+    });
+  }
+
+  const grid = el('div', 'mkt-picker-grid');
+  const foot = el('div', 'mkt-modal-foot');
+  const addBtn = el('button', 'btn btn--sm');
+  addBtn.type = 'button';
+  addBtn.append(withIcon('plus', 'Thêm / Sửa trong Kho SP'));
+  addBtn.addEventListener('click', () => { close(); onEditCatalog?.(); });
+
+  const rightFoot = el('div', 'mkt-row');
+  const cancelBtn = el('button', 'btn btn--sm', 'Đóng');
+  cancelBtn.type = 'button';
+  const okBtn = el('button', 'btn btn--confirm btn--sm');
+  okBtn.type = 'button';
+  rightFoot.append(cancelBtn);
+  if (multi) rightFoot.append(okBtn);
+  foot.append(addBtn, rightFoot);
+
+  const close = () => {
+    window.removeEventListener('keydown', onEsc);
+    backdrop.remove();
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  window.addEventListener('keydown', onEsc);
+  closeBtn.addEventListener('click', close);
+  cancelBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+
+  const getFiltered = () => {
+    const qStr = searchInp.value.trim().toLowerCase();
+    if (!qStr) return catalog;
+    return catalog.filter((item) => [item.name, item.sku, item.price, item.unit, item.note]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(qStr));
+  };
+
+  const syncOkText = () => {
+    if (multi) okBtn.replaceChildren(withIcon('check', `Xác nhận (${picked.size} SP)`));
+  };
+
+  const renderList = () => {
+    const items = getFiltered();
+    countLbl.textContent = `Hiển thị ${items.length}/${catalog.length} SP`;
+    grid.replaceChildren();
+
+    if (allowAuto && !searchInp.value.trim()) {
+      const autoBtn = el('button', `mkt-xprod${picked.has('__AUTO__') ? ' is-on' : ''}`);
+      autoBtn.type = 'button';
+      const info = el('div', 'mkt-xprod-info');
+      info.append(el('b', null, 'AI tự xoay vòng'), el('small', null, 'Tự chọn theo Kho SP'));
+      autoBtn.append(makeProdThumb(null), info);
+      autoBtn.addEventListener('click', () => {
+        onConfirm?.(['__AUTO__']);
+        close();
+      });
+      grid.append(autoBtn);
+    }
+
+    if (!items.length) {
+      grid.append(el('p', 'mkt-muted', 'Không tìm thấy sản phẩm nào khớp từ khóa.'));
+    } else {
+      for (const item of items) {
+        const key = item.sku || item.name;
+        const on = picked.has(key);
+        const btn = el('button', `mkt-xprod${on ? ' is-on' : ''}`);
+        btn.type = 'button';
+        const info = el('div', 'mkt-xprod-info');
+        const pPriceUnit = [item.price, item.unit].filter(Boolean).join('/');
+        info.append(el('b', null, item.name), el('small', null, pPriceUnit || item.sku || 'Sẵn kho'));
+        btn.append(makeProdThumb(item), info);
+        btn.addEventListener('click', () => {
+          if (multi) {
+            if (picked.has(key)) picked.delete(key);
+            else picked.add(key);
+            btn.classList.toggle('is-on', picked.has(key));
+            syncOkText();
+          } else {
+            onConfirm?.([key]);
+            close();
+          }
+        });
+        grid.append(btn);
+      }
+    }
+    syncOkText();
+  };
+
+  okBtn.addEventListener('click', () => {
+    onConfirm?.([...picked]);
+    close();
+  });
+  searchInp.addEventListener('input', renderList);
+  renderList();
+
+  modal.append(head, tools);
+  if (multi) modal.append(bulkRow);
+  modal.append(grid, foot);
+  backdrop.append(modal);
+  document.body.append(backdrop);
+  setTimeout(() => searchInp.focus(), 30);
+}
 
 function paintRunMeter(box, entry, onOpenCal) {
   if (!box) return;
@@ -219,13 +379,11 @@ function getDivisionNavItems(divId = selectedDivision) {
     const posts = mktState.social?.posts || [];
     const pendingPosts = posts.filter((p) => p.status === 'pending_approval' && (!c || p.campaignId === c.id)).length;
     const schCount = (mktState.schedules || []).filter((s) => (s.division || 'marketing') === 'social-auto' && s.enabled).length;
+    void pendingPosts;
     return [
       { id: 'autopost', icon: 'zap', label: 'Tự đăng', fullTitle: 'Tự đăng bài & Lịch định kỳ', badge: schCount },
-      { id: 'approval', icon: 'checks', label: 'Duyệt bài', fullTitle: 'Duyệt bài & Ảnh', badge: pendingPosts },
-      { id: 'calendar', icon: 'calendar', label: 'Lịch đăng', fullTitle: 'Lịch đăng & Trạng thái' },
-      { id: 'campaigns', icon: 'bot', label: 'Tiến độ AI', fullTitle: 'Tiến độ 7 AI' },
       { id: 'analytics', icon: 'chart', label: 'Hiệu quả', fullTitle: 'Báo cáo & Nhật ký' },
-      { id: 'new', icon: 'plus', label: 'Giao việc', fullTitle: 'Giao việc mới' },
+      { id: 'calendar', icon: 'calendar', label: 'Lịch đăng', fullTitle: 'Lịch đăng & Trạng thái' },
     ];
   }
   const pendMkt = pendingCount('marketing');
@@ -366,7 +524,8 @@ async function ensureFileLoaded(campaignId, deptId) {
 }
 
 function setTab(next) {
-  tabNow = next;
+  const validIds = new Set([...getDivisionNavItems(selectedDivision), ...SYS_NAV_ITEMS].map((x) => x.id));
+  tabNow = validIds.has(next) ? next : (selectedDivision === 'social-auto' ? 'autopost' : 'campaigns');
   renderRailNav();
   render();
 }
@@ -1032,8 +1191,81 @@ function renderQuickModeCard(depts, div) {
 function formatCadenceLabel(sch) {
   if (sch.cadence === 'hourly') return `Mỗi ${sch.intervalHours || 6} giờ`;
   const tLbl = formatVnTimeLabel(sch.time || (sch.cadence === 'weekly' ? '09:00' : '08:30'));
-  if (sch.cadence === 'weekly') return `Hàng tuần · ${WEEKDAY_NAMES[sch.weekday ?? 1] || 'Thứ 2'} lúc ${tLbl}`;
+  if (sch.cadence === 'weekly') {
+    const days = Array.isArray(sch.weekdays) && sch.weekdays.length
+      ? sch.weekdays.map((d) => WEEKDAY_NAMES[Number(d)] || '').filter(Boolean)
+      : [WEEKDAY_NAMES[sch.weekday ?? 1] || 'Thứ 2'];
+    return `Hàng tuần · ${days.join(', ')} lúc ${tLbl}`;
+  }
   return `Hàng ngày · lúc ${tLbl}`;
+}
+
+function mkWeekdaysField(id, label, defaultDays = [1]) {
+  const wrap = el('div', 'mkt-field');
+  const lbl = el('label', null, `${label} (chọn 1 hoặc nhiều ngày)`);
+  lbl.htmlFor = id;
+  const selected = new Set((Array.isArray(defaultDays) && defaultDays.length ? defaultDays : [1]).map(Number));
+  const row = el('div', 'mkt-presets');
+  row.id = id;
+  const dayBtns = new Map();
+  const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  const summaryEl = el('div', 'mkt-week-summary', '');
+
+  const syncBtns = () => {
+    for (const [d, b] of dayBtns.entries()) {
+      const on = selected.has(d);
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    const ordered = [...selected].sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
+    summaryEl.textContent = `Đã chọn: ${ordered.map((d) => WEEKDAY_NAMES[d]).join(', ')}`;
+  };
+
+  for (const d of DAY_ORDER) {
+    const shortTxt = d === 0 ? 'CN' : `T${d + 1}`;
+    const b = el('button', 'btn btn--sm', shortTxt);
+    b.type = 'button';
+    b.title = WEEKDAY_NAMES[d];
+    b.addEventListener('click', () => {
+      if (selected.has(d)) {
+        if (selected.size === 1) return; // Keep at least 1 day selected
+        selected.delete(d);
+      } else {
+        selected.add(d);
+      }
+      syncBtns();
+    });
+    dayBtns.set(d, b);
+    row.append(b);
+  }
+
+  const quickRow = el('div', 'mkt-presets');
+  for (const [qLabel, qDays] of [['2-4-6', [1, 3, 5]], ['3-5-7', [2, 4, 6]], ['Cuối tuần', [6, 0]], ['Cả tuần', [1, 2, 3, 4, 5, 6, 0]]]) {
+    const qb = el('button', 'btn btn--sm', qLabel);
+    qb.type = 'button';
+    qb.addEventListener('click', () => {
+      selected.clear();
+      qDays.forEach((d) => selected.add(d));
+      syncBtns();
+    });
+    quickRow.append(qb);
+  }
+  syncBtns();
+  wrap.append(lbl, row, summaryEl, quickRow);
+
+  const getDays = () => [...selected].sort((a, b) => a - b);
+  const setDays = (arr) => {
+    const clean = (Array.isArray(arr) ? arr : [arr]).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    selected.clear();
+    (clean.length ? clean : [1]).forEach((d) => selected.add(d));
+    syncBtns();
+  };
+  const sel = {
+    get value() { return String(getDays()[0] ?? 1); },
+    set value(v) { setDays([Number(v)]); },
+    addEventListener(ev, fn) { wrap.addEventListener(ev, fn, true); },
+  };
+  return { wrap, sel, getDays, setDays };
 }
 
 function getCatalogItemsFromState() {
@@ -1161,6 +1393,7 @@ function renderSocialScheduleWizard({
       for (const [k, cardBtn] of styleCards.entries()) cardBtn.classList.toggle('is-on', k === curPostStyle);
       swatchField.hidden = curPostStyle !== 'color_comments';
       prodPickWrap.hidden = curPostStyle === 'color_comments';
+      mediaExtraWrap.hidden = curPostStyle !== 'photo';
       setActiveStep(1);
       updateLivePreview();
     });
@@ -1173,63 +1406,158 @@ function renderSocialScheduleWizard({
   // Step 2: Prompt Input + AI Optimization Checklist + Live Facebook Preview
   const c2 = mkWizCard(2, 'Nhập nội dung bài viết (tuỳ chọn)', 'Chọn 1 sản phẩm cần đăng (nếu viết bài SP) rồi nhập ý tưởng hoặc để AI tự viết');
 
-  // Product selector strip for single-product post styles ('photo' & 'text')
+  // Compact Product selector bar + searchable modal for single-product post styles ('photo' & 'text')
   let selectedMainKey = catalog[0] ? (catalog[0].sku || catalog[0].name) : '__AUTO__';
   const getMainProduct = () => (selectedMainKey === '__AUTO__'
     ? null
     : (catalog.find((x) => (x.sku || x.name) === selectedMainKey) || null));
 
+  let customMediaUrls = getMainProduct()?.imageUrl ? [getMainProduct().imageUrl] : [];
+  let mediaCustomized = false;
+
   const prodPickWrap = el('div', 'mkt-field');
   prodPickWrap.hidden = curPostStyle === 'color_comments';
-  prodPickWrap.append(el('label', null, 'Chọn 1 sản phẩm đăng bài (từ Kho SP):'));
-  const prodPickList = el('div', 'mkt-xprod-list');
-  const prodChipBtns = new Map();
-  const refreshMainProdChips = () => {
-    for (const [k, b] of prodChipBtns.entries()) b.classList.toggle('is-on', k === selectedMainKey);
-  };
-  for (const item of catalog.slice(0, 8)) {
-    const key = item.sku || item.name;
-    const btn = el('button', `mkt-xprod${selectedMainKey === key ? ' is-on' : ''}`);
-    btn.type = 'button';
-    let thumbEl;
-    if (item.imageUrl) {
-      thumbEl = el('img', 'mkt-xprod-thumb'); thumbEl.src = item.imageUrl; thumbEl.alt = item.name;
-    } else {
-      thumbEl = el('div', 'mkt-xprod-thumb'); thumbEl.append(icon('image'));
-    }
-    const info = el('div', 'mkt-xprod-info');
-    const pPriceUnit = [item.price, item.unit].filter(Boolean).join('/');
-    info.append(el('b', null, item.name), el('small', null, pPriceUnit || item.sku || 'Sẵn kho'));
-    btn.append(thumbEl, info);
-    btn.addEventListener('click', () => {
-      selectedMainKey = key;
-      refreshMainProdChips();
-      setActiveStep(2);
-      updateLivePreview();
-    });
-    prodPickList.append(btn);
-    prodChipBtns.set(key, btn);
-  }
-  const autoProdBtn = el('button', `mkt-xprod${selectedMainKey === '__AUTO__' ? ' is-on' : ''}`);
-  autoProdBtn.type = 'button';
-  const autoIco = el('div', 'mkt-xprod-thumb'); autoIco.append(icon('sparkle'));
-  const autoInfo = el('div', 'mkt-xprod-info'); autoInfo.append(el('b', null, 'AI tự xoay vòng'), el('small', null, 'Tự chọn theo Kho SP'));
-  autoProdBtn.append(autoIco, autoInfo);
-  autoProdBtn.addEventListener('click', () => {
-    selectedMainKey = '__AUTO__';
-    refreshMainProdChips();
-    setActiveStep(2);
-    updateLivePreview();
-  });
-  prodPickList.append(autoProdBtn);
-  prodChipBtns.set('__AUTO__', autoProdBtn);
-
+  prodPickWrap.append(el('label', null, 'Sản phẩm đăng bài (từ Kho SP):'));
+  const mainProdBar = el('div', 'mkt-picker-bar');
+  const mainProdPreview = el('div', 'mkt-picker-selected');
+  const openMainPickerBtn = el('button', 'btn btn--sm');
+  openMainPickerBtn.type = 'button';
+  openMainPickerBtn.append(withIcon('search', `Chọn sản phẩm (${catalog.length} SP) ▾`));
   const editCatalogBtn = el('button', 'btn btn--sm');
   editCatalogBtn.type = 'button';
   editCatalogBtn.append(withIcon('plus', catalog.length ? 'Sửa / Thêm SP' : 'Thêm SP vào Kho'));
   editCatalogBtn.addEventListener('click', () => setTab('data'));
-  prodPickList.append(editCatalogBtn);
-  prodPickWrap.append(prodPickList);
+
+  const mediaExtraWrap = el('div', 'mkt-field');
+  mediaExtraWrap.hidden = curPostStyle !== 'photo';
+  const mediaHeadRow = el('div', 'mkt-sched-head');
+  const mediaLbl = el('label', null, 'Ảnh đăng bài (có thể thêm nhiều ảnh hoặc đổi ảnh khác):');
+  const mediaActs = el('div', 'mkt-row');
+  const fileInp = el('input');
+  fileInp.type = 'file';
+  fileInp.accept = 'image/*';
+  fileInp.multiple = true;
+  fileInp.hidden = true;
+  const addPhotoBtn = el('button', 'btn btn--sm');
+  addPhotoBtn.type = 'button';
+  addPhotoBtn.append(withIcon('upload', '+ Thêm ảnh khác từ máy'));
+  addPhotoBtn.addEventListener('click', () => fileInp.click());
+  const resetPhotoBtn = el('button', 'btn btn--sm', 'Dùng ảnh mặc định của SP');
+  resetPhotoBtn.type = 'button';
+  resetPhotoBtn.hidden = true;
+  mediaActs.append(addPhotoBtn, resetPhotoBtn, fileInp);
+  mediaHeadRow.append(mediaLbl, mediaActs);
+
+  const mediaThumbRow = el('div', 'mkt-xprod-list');
+  const renderCustomMediaRow = () => {
+    mediaThumbRow.replaceChildren();
+    const defUrl = getMainProduct()?.imageUrl || '';
+    resetPhotoBtn.hidden = !mediaCustomized || !defUrl;
+    if (!customMediaUrls.length) {
+      mediaThumbRow.append(el('span', 'mkt-muted', 'Chưa có ảnh — bấm "+ Thêm ảnh khác từ máy" hoặc chọn sản phẩm có ảnh.'));
+      return;
+    }
+    customMediaUrls.forEach((url, idx) => {
+      const chip = el('div', 'mkt-xprod is-on mkt-xprod--chip');
+      const img = el('img', 'mkt-xprod-thumb');
+      img.src = url;
+      img.alt = `Ảnh ${idx + 1}`;
+      const info = el('div', 'mkt-xprod-info');
+      info.append(el('b', null, `Ảnh ${idx + 1}`), el('small', null, url === defUrl ? 'Ảnh Kho SP' : 'Ảnh tải thêm'));
+      const rm = el('button', 'mkt-chip-rm');
+      rm.type = 'button';
+      rm.title = 'Gỡ ảnh này';
+      rm.append(icon('x'));
+      rm.addEventListener('click', () => {
+        mediaCustomized = true;
+        customMediaUrls.splice(idx, 1);
+        renderCustomMediaRow();
+        updateLivePreview();
+      });
+      chip.append(img, info, rm);
+      mediaThumbRow.append(chip);
+    });
+  };
+  resetPhotoBtn.addEventListener('click', () => {
+    mediaCustomized = false;
+    const defUrl = getMainProduct()?.imageUrl || '';
+    customMediaUrls = defUrl ? [defUrl] : [];
+    renderCustomMediaRow();
+    updateLivePreview();
+  });
+  fileInp.addEventListener('change', async () => {
+    const files = [...(fileInp.files || [])];
+    if (!files.length) return;
+    addPhotoBtn.disabled = true;
+    addPhotoBtn.replaceChildren(withIcon('clock', 'Đang tải ảnh…'));
+    let added = 0;
+    for (const file of files) {
+      const dataUrl = await new Promise((resolve) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => resolve('');
+        rd.readAsDataURL(file);
+      });
+      if (!dataUrl) continue;
+      const res = await apiPost('/api/marketing/data/image', { name: file.name, dataUrl });
+      if (res?.ok && res.url && !customMediaUrls.includes(res.url)) {
+        customMediaUrls.push(res.url);
+        added += 1;
+      }
+    }
+    fileInp.value = '';
+    addPhotoBtn.disabled = false;
+    addPhotoBtn.replaceChildren(withIcon('upload', '+ Thêm ảnh khác từ máy'));
+    if (added) {
+      mediaCustomized = true;
+      renderCustomMediaRow();
+      updateLivePreview();
+      toast(`Đã thêm ${added} ảnh mới cho bài viết!`);
+    } else {
+      toast('Không tải được ảnh lên, vui lòng thử lại.');
+    }
+  });
+  mediaExtraWrap.append(mediaHeadRow, mediaThumbRow);
+
+  const renderMainProdSummary = () => {
+    const p = getMainProduct();
+    mainProdPreview.replaceChildren();
+    if (p) {
+      const pPriceUnit = [p.price, p.unit].filter(Boolean).join('/');
+      const info = el('div', 'mkt-xprod-info');
+      info.append(el('b', null, p.name), el('small', null, pPriceUnit || p.sku || 'Sẵn kho'));
+      mainProdPreview.append(makeProdThumb(p), info);
+    } else {
+      const info = el('div', 'mkt-xprod-info');
+      info.append(el('b', null, 'AI tự xoay vòng'), el('small', null, 'Tự chọn theo Kho SP'));
+      mainProdPreview.append(makeProdThumb(null), info);
+    }
+  };
+  openMainPickerBtn.addEventListener('click', () => {
+    openProductPickerModal({
+      title: 'Chọn 1 sản phẩm đăng bài',
+      catalog,
+      multi: false,
+      allowAuto: true,
+      selectedKeys: [selectedMainKey],
+      onEditCatalog: () => setTab('data'),
+      onConfirm: (keys) => {
+        selectedMainKey = keys[0] || '__AUTO__';
+        if (!mediaCustomized) {
+          const defUrl = getMainProduct()?.imageUrl || '';
+          customMediaUrls = defUrl ? [defUrl] : [];
+        }
+        renderMainProdSummary();
+        renderCustomMediaRow();
+        setActiveStep(2);
+        updateLivePreview();
+      },
+    });
+  });
+  renderMainProdSummary();
+  renderCustomMediaRow();
+  mainProdBar.append(mainProdPreview, openMainPickerBtn, editCatalogBtn);
+  prodPickWrap.append(mainProdBar, mediaExtraWrap);
 
   const sec2 = el('div', 'mkt-wiz-sec2');
 
@@ -1464,11 +1792,17 @@ function renderSocialScheduleWizard({
       fbPrev.append(card);
     } else {
       fbPrev.append(el('div', 'mkt-live-fb-cap', previewBody));
-      if (curPostStyle === 'photo' && sampleItem?.imageUrl) {
+      const previewImgs = customMediaUrls.length
+        ? customMediaUrls
+        : (sampleItem?.imageUrl ? [sampleItem.imageUrl] : []);
+      if (curPostStyle === 'photo' && previewImgs.length) {
         const im = el('img', 'mkt-live-fb-img');
-        im.src = sampleItem.imageUrl;
-        im.alt = sampleItem.name;
+        im.src = previewImgs[0];
+        im.alt = sampleItem?.name || 'Ảnh bài viết';
         fbPrev.append(im);
+        if (previewImgs.length > 1) {
+          fbPrev.append(el('div', 'mkt-muted', `+ ${previewImgs.length - 1} ảnh nữa sẽ đăng kèm bài này`));
+        }
       }
     }
     const chosenCross = catalog.filter((item) => selectedCross.has(item.sku || item.name));
@@ -1509,41 +1843,68 @@ function renderSocialScheduleWizard({
 
   const xProdWrap = el('div', 'mkt-form');
   xProdWrap.hidden = !seedComments;
-  xProdWrap.append(el('label', null, 'Gợi ý sản phẩm liên quan từ Kho SP (bấm để chọn / bỏ chọn):'));
-  const xList = el('div', 'mkt-xprod-list');
-  for (const item of catalog.slice(0, 6)) {
-    const key = item.sku || item.name;
-    const btn = el('button', `mkt-xprod${selectedCross.has(key) ? ' is-on' : ''}`);
-    btn.type = 'button';
-    let thumbEl;
-    if (item.imageUrl) {
-      thumbEl = el('img', 'mkt-xprod-thumb');
-      thumbEl.src = item.imageUrl;
-      thumbEl.alt = item.name;
-    } else {
-      thumbEl = el('div', 'mkt-xprod-thumb');
-      thumbEl.append(icon('image'));
-    }
-    const info = el('div', 'mkt-xprod-info');
-    const pPriceUnit = [item.price, item.unit].filter(Boolean).join('/');
-    info.append(el('b', null, item.name), el('small', null, pPriceUnit || item.sku || 'Sẵn kho'));
-    btn.append(thumbEl, info);
-    btn.addEventListener('click', () => {
-      if (selectedCross.has(key)) selectedCross.delete(key);
-      else selectedCross.add(key);
-      btn.classList.toggle('is-on', selectedCross.has(key));
-      setActiveStep(3);
-      updateLivePreview();
-    });
-    xList.append(btn);
-  }
+  const xHeadRow = el('div', 'mkt-sched-head');
+  const xCountLbl = el('label', null, '');
+  const xActs = el('div', 'mkt-row');
+  const openCrossPickerBtn = el('button', 'btn btn--sm');
+  openCrossPickerBtn.type = 'button';
+  openCrossPickerBtn.append(withIcon('search', `Chọn sản phẩm rải comment (${catalog.length} SP)`));
   const addMoreBtn = el('button', 'btn btn--sm');
   addMoreBtn.type = 'button';
-  addMoreBtn.append(withIcon('plus', catalog.length ? 'Chọn thêm ở Kho SP' : 'Thêm sản phẩm vào Kho SP'));
+  addMoreBtn.append(withIcon('plus', catalog.length ? 'Sửa Kho SP' : 'Thêm sản phẩm vào Kho SP'));
   addMoreBtn.addEventListener('click', () => setTab('data'));
+  xActs.append(openCrossPickerBtn, addMoreBtn);
+  xHeadRow.append(xCountLbl, xActs);
+
+  const xSelectedChips = el('div', 'mkt-xprod-list');
+  const renderCrossChips = () => {
+    const chosen = catalog.filter((item) => selectedCross.has(item.sku || item.name));
+    xCountLbl.textContent = `Sản phẩm rải dưới bình luận (đã chọn ${chosen.length} SP):`;
+    xSelectedChips.replaceChildren();
+    if (!chosen.length) {
+      xSelectedChips.append(el('span', 'mkt-muted', 'Chưa chọn sản phẩm nào — bấm "Chọn sản phẩm rải comment" để tìm và tích chọn.'));
+      return;
+    }
+    for (const item of chosen) {
+      const key = item.sku || item.name;
+      const chip = el('div', 'mkt-xprod is-on mkt-xprod--chip');
+      const info = el('div', 'mkt-xprod-info');
+      const pPriceUnit = [item.price, item.unit].filter(Boolean).join('/');
+      info.append(el('b', null, item.name), el('small', null, pPriceUnit || item.sku || 'Sẵn kho'));
+      const rm = el('button', 'mkt-chip-rm');
+      rm.type = 'button';
+      rm.title = `Bỏ ${item.name}`;
+      rm.append(icon('x'));
+      rm.addEventListener('click', () => {
+        selectedCross.delete(key);
+        renderCrossChips();
+        setActiveStep(3);
+        updateLivePreview();
+      });
+      chip.append(makeProdThumb(item), info, rm);
+      xSelectedChips.append(chip);
+    }
+  };
+  openCrossPickerBtn.addEventListener('click', () => {
+    openProductPickerModal({
+      title: 'Chọn sản phẩm rải bình luận',
+      catalog,
+      multi: true,
+      allowAuto: false,
+      selectedKeys: [...selectedCross],
+      onEditCatalog: () => setTab('data'),
+      onConfirm: (keys) => {
+        selectedCross.clear();
+        for (const k of keys) selectedCross.add(k);
+        renderCrossChips();
+        setActiveStep(3);
+        updateLivePreview();
+      },
+    });
+  });
+  renderCrossChips();
   fCmtLink.inp.addEventListener('input', updateLivePreview);
-  xList.append(addMoreBtn);
-  xProdWrap.append(fCmtLink.wrap, xList, xCmtPrevBox);
+  xProdWrap.append(fCmtLink.wrap, xHeadRow, xSelectedChips, xCmtPrevBox);
 
   cmtSwitch.addEventListener('change', () => {
     userToggledComments = true;
@@ -1714,7 +2075,8 @@ function renderSocialScheduleWizard({
         commentLink: seedComments ? fCmtLink.inp.value.trim() : '',
         commentProducts: seedComments ? chosenProducts : [],
         product: chosenMain ? chosenMain.name : '',
-        mediaSpec: curPostStyle === 'photo' && chosenMain?.imageUrl ? chosenMain.imageUrl : '',
+        mediaSpec: curPostStyle === 'photo' ? (customMediaUrls[0] || chosenMain?.imageUrl || '') : '',
+        mediaUrls: curPostStyle === 'photo' ? [...customMediaUrls] : [],
         seoKeywords: fSeo.inp.value.trim(),
         contentType: styleObj ? styleObj.contentType : '',
         tone: 'Ngắn gọn, đời thường kiểu Shop (2–4 câu, giá rõ, không văn mẫu)',
@@ -1723,6 +2085,7 @@ function renderSocialScheduleWizard({
         cadence: fCad.sel.value,
         time: fTime.inp.value,
         weekday: Number(fWeek.sel.value),
+        weekdays: fWeek.getDays ? fWeek.getDays() : [Number(fWeek.sel.value)],
         intervalHours: Number(fHours.inp.value) || 6,
         prompt: finalPrompt,
       },
@@ -1788,7 +2151,67 @@ function renderSocialScheduleWizard({
     setTab('calendar');
   });
 
+  const applyRerunPost = (p) => {
+    if (!p) return;
+    const style = ['photo', 'color_comments', 'text'].includes(p.postStyle) ? p.postStyle : 'photo';
+    curPostStyle = style;
+    for (const [k, cardBtn] of styleCards.entries()) cardBtn.classList.toggle('is-on', k === curPostStyle);
+    swatchField.hidden = curPostStyle !== 'color_comments';
+    prodPickWrap.hidden = curPostStyle === 'color_comments';
+    mediaExtraWrap.hidden = curPostStyle !== 'photo';
+
+    if (p.bgColor) {
+      curBgColor = p.bgColor;
+      for (const sw of swatchRow.children) sw.classList.toggle('is-on', sw.title === curBgColor);
+    }
+
+    fPrompt.inp.value = p.body || '';
+    if (p.title) fTitle.inp.value = p.title;
+
+    const urls = Array.isArray(p.mediaUrls) && p.mediaUrls.length
+      ? p.mediaUrls.filter(Boolean)
+      : (p.imageUrl ? [p.imageUrl] : []);
+    if (urls.length) {
+      customMediaUrls = [...urls];
+      mediaCustomized = true;
+      renderCustomMediaRow();
+    }
+
+    const hasCmts = Array.isArray(p.comments) && p.comments.length > 0;
+    seedComments = hasCmts;
+    userToggledComments = true;
+    cmtSwitch.checked = seedComments;
+    xProdWrap.hidden = !seedComments;
+
+    if (p.fanpageId && validPages.some((fp) => fp.id === p.fanpageId)) {
+      selectedPageIds.clear();
+      selectedPageIds.add(p.fanpageId);
+      for (const box of pageGrid.querySelectorAll('.mkt-page-check')) {
+        const cb = box.querySelector('input[type="checkbox"]');
+        const on = selectedPageIds.has(box.dataset.id);
+        if (cb) cb.checked = on;
+        box.classList.toggle('is-on', on);
+      }
+      if (fSchPage?.sel) fSchPage.sel.value = p.fanpageId;
+      syncPageCountLbl();
+    }
+
+    updateCounter();
+    syncRunNowLock();
+    updateLivePreview();
+    setActiveStep(2);
+    c2.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setTimeout(() => fPrompt.inp.focus(), 250);
+    toast('Đã đưa bài viết lên trên — bạn có thể sửa lại rồi bấm "Chạy ngay bây giờ"!');
+  };
+
+  form._applyRerunPost = applyRerunPost;
   updateLivePreview();
+  if (pendingRerunPost) {
+    const draft = pendingRerunPost;
+    pendingRerunPost = null;
+    setTimeout(() => applyRerunPost(draft), 40);
+  }
   return form;
 }
 
@@ -1808,7 +2231,7 @@ function renderScheduleModeCard(depts, div) {
     { value: 'hourly', label: 'Theo chu kỳ nhiều giờ / lần' },
   ], 'daily');
   const fTime = mkTimePeriodField('mkt-s-time', 'Giờ chạy (Chọn Sáng / Chiều)', schPresets[0]?.time || '08:30');
-  const fWeek = mkSelectField('mkt-s-week', 'Ngày trong tuần', WEEKDAY_NAMES.map((name, idx) => ({ value: String(idx), label: name })), '1');
+  const fWeek = mkWeekdaysField('mkt-s-week', 'Ngày trong tuần', [1]);
   const fHours = mkFormField('mkt-s-hrs', 'Lặp lại mỗi (giờ)', '6', false, '6');
   const fPrompt = mkFormField('mkt-s-prompt', 'Nội dung công việc tự động *', 'Mô tả báo cáo hoặc đầu việc AI cần tự chạy đúng lịch...', true);
 
@@ -1826,6 +2249,7 @@ function renderScheduleModeCard(depts, div) {
   fCad.sel.addEventListener('change', syncTimingFields);
   syncTimingFields();
 
+  let socialWizForm = null;
   if (isSocialAuto) {
     const social = mktState.social || {};
     const accounts = (social.accounts || []).filter((a) => a.status === 'connected');
@@ -1834,10 +2258,11 @@ function renderScheduleModeCard(depts, div) {
     const hasSocialConn = validPages.length > 0 && (accounts.length > 0 || validPages.some((fp) => !fp.accountId));
     const fSchAcc = mkSelectField('mkt-s-acc', 'Tài khoản kết nối *', accounts.length ? accounts.map((a) => ({ value: a.id, label: a.name })) : [{ value: '', label: hasSocialConn ? 'Kết nối trực tiếp (Webhook / Token)' : 'Chưa kết nối Facebook' }], accounts[0]?.id || '');
     const fSchPage = mkSelectField('mkt-s-fp', 'Fanpage áp dụng *', validPages.length ? validPages.map((p) => ({ value: p.id, label: `${p.name} (${p.platform})` })) : [{ value: '', label: 'Chưa có Fanpage hợp lệ' }], (validPages.find((p) => p.isDefault) || validPages[0])?.id || '');
-    frag.append(renderSocialScheduleWizard({
+    socialWizForm = renderSocialScheduleWizard({
       div, schPresets, accounts, validPages, hasSocialConn,
       fSchAcc, fSchPage, fTitle, fDept, fCad, fTime, fWeek, fHours, fPrompt, rowTiming, syncTimingFields,
-    }));
+    });
+    frag.append(socialWizForm);
   } else {
     const card = el('div', 'mkt-card');
     const form = el('form', 'mkt-form');
@@ -1873,6 +2298,7 @@ function renderScheduleModeCard(depts, div) {
         cadence: fCad.sel.value,
         time: fTime.inp.value,
         weekday: Number(fWeek.sel.value),
+        weekdays: fWeek.getDays ? fWeek.getDays() : [Number(fWeek.sel.value)],
         intervalHours: Number(fHours.inp.value) || 6,
         prompt: fPrompt.inp.value,
       });
@@ -2038,6 +2464,15 @@ function renderScheduleModeCard(depts, div) {
           if (fail && p.lastError) {
             item.append(el('div', 'mkt-banner mkt-banner--warn', `Lỗi: ${p.lastError}`));
           }
+          const hAct = el('div', 'mkt-row');
+          const rerunBtn = el('button', 'btn btn--confirm btn--sm');
+          rerunBtn.type = 'button';
+          rerunBtn.append(withIcon('refresh', 'Chạy lại bài này'));
+          rerunBtn.addEventListener('click', () => {
+            socialWizForm?._applyRerunPost?.(p);
+          });
+          hAct.append(rerunBtn);
+          item.append(hAct);
           hList.append(item);
         }
 
@@ -2254,7 +2689,170 @@ function renderDataTab() {
   return frag;
 }
 
+function renderAuthAccountCard() {
+  const authCard = el('div', 'mkt-card');
+  const titleRow = el('div', 'mkt-row');
+  const h = el('h3', 'mkt-title mkt-title-ic');
+  h.append(withIcon('shield', 'Tài khoản đăng nhập & Phân quyền'));
+  const logoutBtn = el('button', 'btn btn--sm btn--danger');
+  logoutBtn.type = 'button';
+  logoutBtn.append(withIcon('log-out', 'Đăng xuất'));
+  logoutBtn.addEventListener('click', async () => {
+    logoutBtn.disabled = true;
+    await apiPost('/api/auth/logout', {});
+    window.location.href = '/login';
+  });
+  titleRow.append(h, logoutBtn);
+
+  const body = el('div', null);
+  body.append(el('p', 'mkt-muted', 'Đang tải thông tin tài khoản...'));
+  authCard.append(titleRow, body);
+
+  const loadAuth = async () => {
+    const meRes = await apiGet('/api/auth/me');
+    body.innerHTML = '';
+    if (!meRes?.ok || !meRes.user) {
+      body.append(el('p', 'mkt-muted', 'Chưa đăng nhập bằng tài khoản (đang dùng token quản trị hoặc chế độ demo).'));
+      return;
+    }
+    const me = meRes.user;
+    const roleLabel = me.role === 'admin' ? 'Quản trị viên (Admin)' : 'Nhân viên';
+    body.append(
+      el('div', 'mkt-banner mkt-banner--ok', `Đang đăng nhập: ${me.displayName || me.username} (@${me.username}) · Quyền: ${roleLabel}`),
+    );
+    if (me.role !== 'admin') return;
+
+    const adminTitle = el('h4', 'mkt-title', 'Cấp tài khoản mới cho nhân viên');
+    adminTitle.style.marginTop = '14px';
+    const addForm = el('form', 'mkt-form');
+    addForm.style.display = 'grid';
+    addForm.style.gridTemplateColumns = 'repeat(auto-fit, minmax(160px, 1fr))';
+    addForm.style.gap = '8px';
+
+    const mkInp = (ph, type = 'text') => {
+      const i = el('input');
+      i.type = type;
+      i.placeholder = ph;
+      i.autocomplete = 'off';
+      i.addEventListener('keydown', (e) => e.stopPropagation());
+      return i;
+    };
+    const uInp = mkInp('Tên đăng nhập (vd: nhanvien1)');
+    const nInp = mkInp('Tên hiển thị (vd: Minh Anh)');
+    const pInp = mkInp('Mật khẩu (tối thiểu 4 ký tự)', 'password');
+    const rSel = el('select');
+    for (const [val, txt] of [['member', 'Nhân viên'], ['admin', 'Quản trị viên']]) {
+      const o = document.createElement('option');
+      o.value = val; o.textContent = txt;
+      rSel.append(o);
+    }
+    const addBtn = el('button', 'btn btn--confirm');
+    addBtn.type = 'submit';
+    addBtn.append(withIcon('plus', 'Cấp tài khoản'));
+    addForm.append(uInp, nInp, pInp, rSel, addBtn);
+
+    const listBox = el('div', null);
+    listBox.style.marginTop = '12px';
+
+    const renderUsers = (users = []) => {
+      listBox.innerHTML = '';
+      const head = el('p', 'mkt-muted', `Danh sách tài khoản (${users.length}):`);
+      listBox.append(head);
+      for (const u of users) {
+        const row = el('div', 'mkt-row');
+        row.style.padding = '8px 10px';
+        row.style.borderRadius = '8px';
+        row.style.background = 'rgba(255,255,255,0.03)';
+        row.style.marginTop = '6px';
+        row.style.flexWrap = 'wrap';
+        row.style.gap = '8px';
+
+        const info = el('div', null);
+        info.style.flex = '1';
+        info.style.minWidth = '180px';
+        const st = u.enabled ? 'Đang hoạt động' : 'Đã khóa';
+        const rl = u.role === 'admin' ? 'Admin' : 'Nhân viên';
+        info.append(
+          el('strong', null, `${u.displayName || u.username} (@${u.username})`),
+          el('span', 'mkt-muted', ` · ${rl} · ${st}`),
+        );
+
+        const acts = el('div', 'mkt-row');
+        acts.style.gap = '6px';
+
+        const pwdBtn = el('button', 'btn btn--sm', 'Đổi MK');
+        pwdBtn.type = 'button';
+        pwdBtn.addEventListener('click', async () => {
+          const np = window.prompt(`Nhập mật khẩu mới cho @${u.username} (tối thiểu 4 ký tự):`);
+          if (!np) return;
+          const r = await apiPost('/api/auth/users/password', { username: u.username, password: np });
+          if (r?.ok) toast(`Đã đổi mật khẩu cho @${u.username}`);
+          else toast(r?.error || 'Không đổi được mật khẩu');
+        });
+
+        const togBtn = el('button', 'btn btn--sm', u.enabled ? 'Khóa' : 'Mở khóa');
+        togBtn.type = 'button';
+        if (u.username === me.username) togBtn.disabled = true;
+        togBtn.addEventListener('click', async () => {
+          const r = await apiPost('/api/auth/users/toggle', { username: u.username });
+          if (r?.ok) {
+            toast(`${r.user?.enabled ? 'Đã mở khóa' : 'Đã khóa'} @${u.username}`);
+            renderUsers(r.users);
+          } else toast(r?.error || 'Thao tác thất bại');
+        });
+
+        const delBtn = el('button', 'btn btn--sm btn--danger', 'Xoá');
+        delBtn.type = 'button';
+        if (u.username === me.username) delBtn.disabled = true;
+        delBtn.addEventListener('click', async () => {
+          if (!window.confirm(`Xoá vĩnh viễn tài khoản @${u.username}?`)) return;
+          const r = await apiPost('/api/auth/users/delete', { username: u.username });
+          if (r?.ok) {
+            toast(`Đã xoá @${u.username}`);
+            renderUsers(r.users);
+          } else toast(r?.error || 'Không xoá được tài khoản');
+        });
+
+        acts.append(pwdBtn, togBtn, delBtn);
+        row.append(info, acts);
+        listBox.append(row);
+      }
+    };
+
+    addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      addBtn.disabled = true;
+      const r = await apiPost('/api/auth/users', {
+        username: uInp.value.trim(),
+        displayName: nInp.value.trim(),
+        password: pInp.value,
+        role: rSel.value,
+      });
+      addBtn.disabled = false;
+      if (r?.ok) {
+        uInp.value = ''; nInp.value = ''; pInp.value = '';
+        toast(`Đã cấp tài khoản @${r.user?.username}`);
+        renderUsers(r.users);
+      } else {
+        toast(r?.error || 'Không tạo được tài khoản');
+      }
+    });
+
+    body.append(adminTitle, addForm, listBox);
+    const listRes = await apiGet('/api/auth/users');
+    if (listRes?.ok) renderUsers(listRes.users);
+  };
+
+  if (!DEMO) void loadAuth();
+  else {
+    body.innerHTML = '';
+    body.append(el('p', 'mkt-muted', 'Chế độ ?demo tĩnh không kích hoạt đăng nhập.'));
+  }
+  return authCard;
+}
+
 function renderConfigTab() {
+  const authCard = renderAuthAccountCard();
   const llm = mktState.llm || {};
   const card = el('div', 'mkt-card');
   const form = el('form', 'mkt-form');
@@ -2303,6 +2901,38 @@ function renderConfigTab() {
   const gMod = mk('Gemini Model', 'text', 'gemini-3.5-flash-lite', llm.geminiModel || 'gemini-3.5-flash-lite');
   const oKey = mk(`OpenAI / ModelAPI Key ${llm.hasOpenai ? `(đang lưu: ${llm.openaiMasked})` : ''}`, 'password', 'sk-... (để trống nếu giữ key đang lưu)', '', llm.hasOpenai ? 'openaiKey' : '');
   const oMod = mk('OpenAI / Proxy Model', 'text', 'gpt-6-luna hoặc gpt-4o-mini', llm.openaiModel || 'gpt-4o-mini');
+  const OPENAI_MODEL_PRESETS = [
+    'gpt-5.4',
+    'gpt-5.5',
+    'gpt-5.6-luna',
+    'gpt-5.6-terra',
+    'gpt-5.6-sol',
+    'gpt-6-luna',
+    'gpt-6-sol',
+    'gpt-6-astra',
+    'gpt-6.1-sol',
+  ];
+  const oModPills = el('div', 'mkt-presets');
+  const syncModelPills = () => {
+    const cur = oMod.i.value.trim();
+    for (const b of oModPills.querySelectorAll('button')) {
+      b.classList.toggle('is-on', b.dataset.model === cur);
+    }
+  };
+  for (const mName of OPENAI_MODEL_PRESETS) {
+    const pb = el('button', 'btn btn--sm', mName);
+    pb.type = 'button';
+    pb.dataset.model = mName;
+    pb.addEventListener('click', () => {
+      oMod.i.value = mName;
+      syncModelPills();
+    });
+    oModPills.append(pb);
+  }
+  oMod.i.addEventListener('input', syncModelPills);
+  syncModelPills();
+  oMod.w.append(oModPills);
+
   const oBase = mk('OpenAI Base URL (tùy chọn)', 'text', 'https://api.openai.com/v1 hoặc https://modelapi.vn/v1', llm.openaiBaseUrl || 'https://api.openai.com/v1');
   const aKey = mk(`Anthropic Claude API Key ${llm.hasAnthropic ? `(đang lưu: ${llm.anthropicMasked})` : ''}`, 'password', 'sk-ant-...', '', llm.hasAnthropic ? 'anthropicKey' : '');
   const aMod = mk('Claude Model', 'text', 'claude-sonnet-4-5', llm.anthropicModel || 'claude-sonnet-4-5');
@@ -2314,6 +2944,7 @@ function renderConfigTab() {
     pSel.value = 'openai';
     oBase.i.value = 'https://modelapi.vn/v1';
     oMod.i.value = 'gpt-6-luna';
+    syncModelPills();
     toast('Đã điền cấu hình ModelAPI.vn (model gpt-6-luna). Hãy bấm Lưu cấu hình API!');
   });
 
@@ -2401,10 +3032,249 @@ function renderConfigTab() {
     }
     for (const ln of lines) skCard.append(el('p', 'mkt-path', ln));
     const wrap = document.createDocumentFragment();
-    wrap.append(card, skCard);
+    wrap.append(authCard, card, skCard);
     return wrap;
   }
-  return card;
+  const wrap = document.createDocumentFragment();
+  wrap.append(authCard, card);
+  return wrap;
+}
+
+function renderAutoPostCalendarTab() {
+  const frag = document.createDocumentFragment();
+  if (DEMO) {
+    frag.append(el('div', 'mkt-banner mkt-banner--warn', 'Chế độ ?demo tĩnh không hỗ trợ kết nối và xuất bản thực tế.'));
+    return frag;
+  }
+
+  const social = mktState.social || { fanpages: [], posts: [] };
+  const fanpages = social.fanpages || [];
+  const schedules = (mktState.schedules || []).filter((s) => (s.division || 'marketing') === 'social-auto');
+
+  // 1. Lịch đăng cố định theo chu kỳ (của Tự đăng bài, không phụ thuộc Marketing AI)
+  const schCard = el('div', 'mkt-card');
+  const schHead = el('div', 'mkt-sched-head');
+  const schTitle = el('h3', 'mkt-title mkt-title-ic');
+  schTitle.append(withIcon('calendar', `Lịch đăng cố định theo chu kỳ (${schedules.length})`));
+  const schHeadActs = el('div', 'mkt-row');
+  const tickBtn = el('button', 'btn btn--sm');
+  tickBtn.type = 'button';
+  tickBtn.append(withIcon('zap', 'Chạy hàng đợi đến hạn'));
+  tickBtn.addEventListener('click', async () => {
+    tickBtn.disabled = true;
+    const r = await apiPost('/api/social/queue/tick', {});
+    tickBtn.disabled = false;
+    toast(r?.ok ? 'Đã kiểm tra & chạy các bài đến hạn!' : (r?.error || 'Không chạy được hàng đợi'));
+    await loadState();
+  });
+  const newSchBtn = el('button', 'btn btn--confirm btn--sm');
+  newSchBtn.type = 'button';
+  newSchBtn.append(withIcon('plus', 'Tạo lịch mới'));
+  newSchBtn.addEventListener('click', () => setTab('autopost'));
+  schHeadActs.append(tickBtn, newSchBtn);
+  schHead.append(schTitle, schHeadActs);
+  schCard.append(schHead, el('p', 'mkt-muted', 'Các lịch tự động chạy lặp lại Hàng ngày / Hàng tuần / Theo giờ mà bạn đã lưu ở trang Tự đăng.'));
+
+  if (!schedules.length) {
+    schCard.append(el('p', 'mkt-muted', 'Chưa có lịch đăng cố định nào. Vào tab "Tự đăng" → Bước 4 → bấm "Lưu lịch định kỳ →" để tạo.'));
+  } else {
+    const list = el('div', 'mkt-sched-list');
+    for (const sch of schedules) {
+      const item = el('div', `mkt-sched${sch.enabled ? '' : ' is-paused'}`);
+      const head = el('div', 'mkt-sched-head');
+      const headRight = el('div', 'mkt-row');
+      const stMeta = SCHEDULE_POST_STYLES.find((x) => x.id === sch.postStyle);
+      if (stMeta) {
+        const stTag = el('span', 'mkt-code mkt-ic-inline');
+        stTag.append(withIcon(stMeta.icon, stMeta.label));
+        headRight.append(stTag);
+      }
+      if (sch.seedComments) {
+        const cmtTag = el('span', 'mkt-code mkt-ic-inline');
+        cmtTag.append(withIcon('chat', sch.commentProducts?.length ? `Rải ${sch.commentProducts.length} SP` : 'Rải cmt'));
+        headRight.append(cmtTag);
+      }
+      headRight.append(el('span', `mkt-pill ${sch.enabled ? 'is-ok' : ''}`, sch.enabled ? 'Đang bật' : 'Tạm dừng'));
+      head.append(el('strong', null, sch.title), headRight);
+
+      const fpNames = (sch.fanpageIds || [])
+        .map((id) => fanpages.find((f) => f.id === id)?.name)
+        .filter(Boolean)
+        .join(', ');
+      const lastTxt = sch.lastRunAt ? ` · Chạy gần nhất: ${new Date(sch.lastRunAt).toLocaleString('vi-VN')}` : ' · Chưa chạy lần nào';
+      const meta = el('div', 'mkt-muted', `${formatCadenceLabel(sch)}${fpNames ? ` · Page: ${fpNames}` : ''}${lastTxt}`);
+      const desc = el('div', 'mkt-path', sch.prompt);
+
+      const row = el('div', 'mkt-row');
+      const cardMeter = el('div', 'mkt-run-meter');
+      cardMeter.hidden = true;
+      paintRunMeter(cardMeter, runMeterState.get(sch.id));
+
+      const runBtn = el('button', 'btn btn--confirm btn--sm');
+      runBtn.type = 'button';
+      runBtn.append(withIcon('play', 'Chạy & Đăng ngay'));
+      runBtn.addEventListener('click', async () => {
+        runBtn.disabled = true;
+        runBtn.replaceChildren(withIcon('clock', 'Đang đăng…'));
+        const r = await runWithProgressMeter(
+          sch.id,
+          cardMeter,
+          () => apiPost('/api/social/posts/publish-direct', { scheduleId: sch.id }),
+        );
+        runBtn.disabled = false;
+        runBtn.replaceChildren(withIcon('play', 'Chạy & Đăng ngay'));
+        await loadState();
+        toast(r?.ok ? `Thành công 100% — đã đăng "${sch.title}"!` : (r?.error || 'Chưa đăng được — xem lỗi bên dưới.'));
+      });
+
+      const toggleBtn = el('button', 'btn btn--sm');
+      toggleBtn.type = 'button';
+      toggleBtn.append(withIcon(sch.enabled ? 'pause' : 'play', sch.enabled ? 'Tạm dừng' : 'Bật lại'));
+      toggleBtn.addEventListener('click', async () => {
+        const r = await apiPost('/api/marketing/schedule/toggle', { id: sch.id });
+        if (r?.ok) { toast(r.schedule.enabled ? 'Đã bật lịch' : 'Đã tạm dừng lịch'); await loadState(); }
+      });
+
+      const delBtn = el('button', 'btn btn--sm');
+      delBtn.type = 'button';
+      delBtn.append(withIcon('trash', 'Xoá'));
+      delBtn.addEventListener('click', async () => {
+        const r = await apiPost('/api/marketing/schedule/delete', { id: sch.id });
+        if (r?.ok) { toast('Đã xoá lịch cố định'); await loadState(); }
+      });
+
+      row.append(runBtn, toggleBtn, delBtn);
+      item.append(head, meta, desc, row, cardMeter);
+      list.append(item);
+    }
+    schCard.append(list);
+  }
+  frag.append(schCard);
+
+  // 2. Phân tách rõ: Bài đã lên tức thì vs Bài theo lịch cố định (có phân trang)
+  const allPosts = (social.posts || [])
+    .slice()
+    .sort((a, b) => Number(b.publishedAt || b.updatedAt || b.scheduledAt || b.createdAt || 0) - Number(a.publishedAt || a.updatedAt || a.scheduledAt || a.createdAt || 0));
+  const instantPosts = allPosts.filter((p) => String(p.campaignId || '').includes('-direct-'));
+  const scheduledPosts = allPosts.filter((p) => !String(p.campaignId || '').includes('-direct-'));
+
+  const postsCard = el('div', 'mkt-card');
+  const postsHead = el('div', 'mkt-sched-head');
+  const pTitle = el('h3', 'mkt-title mkt-title-ic');
+  pTitle.append(withIcon('list', 'Danh sách bài viết của Tự đăng bài'));
+
+  const seg = el('div', 'mkt-seg');
+  const btnInstant = el('button', `mkt-seg-btn${calPostGroup === 'instant' ? ' is-on' : ''}`);
+  btnInstant.type = 'button';
+  btnInstant.append(withIcon('zap', `Đã lên tức thì (${instantPosts.length})`));
+  const btnScheduled = el('button', `mkt-seg-btn${calPostGroup === 'scheduled' ? ' is-on' : ''}`);
+  btnScheduled.type = 'button';
+  btnScheduled.append(withIcon('calendar', `Theo lịch cố định (${scheduledPosts.length})`));
+  seg.append(btnInstant, btnScheduled);
+  postsHead.append(pTitle, seg);
+  postsCard.append(postsHead);
+
+  const pList = el('div', 'mkt-sched-list');
+  const pPager = el('div', 'mkt-pager');
+
+  const renderGroupPosts = () => {
+    btnInstant.classList.toggle('is-on', calPostGroup === 'instant');
+    btnScheduled.classList.toggle('is-on', calPostGroup === 'scheduled');
+    const items = calPostGroup === 'instant' ? instantPosts : scheduledPosts;
+    const totalPages = Math.max(1, Math.ceil(items.length / CAL_POST_PAGE_SIZE));
+    if (calPostPage > totalPages) calPostPage = totalPages;
+    if (calPostPage < 1) calPostPage = 1;
+
+    pList.replaceChildren();
+    if (!items.length) {
+      pList.append(el('p', 'mkt-muted', calPostGroup === 'instant'
+        ? 'Chưa có bài nào được bấm "Chạy ngay bây giờ".'
+        : 'Chưa có bài nào sinh ra từ lịch cố định.'));
+      pPager.hidden = true;
+      return;
+    }
+
+    const start = (calPostPage - 1) * CAL_POST_PAGE_SIZE;
+    for (const p of items.slice(start, start + CAL_POST_PAGE_SIZE)) {
+      const item = el('div', 'mkt-sched');
+      const head = el('div', 'mkt-sched-head');
+      const right = el('div', 'mkt-row');
+      const stMeta = SCHEDULE_POST_STYLES.find((x) => x.id === (p.postStyle || 'photo'));
+      if (stMeta) {
+        const stTag = el('span', 'mkt-code mkt-ic-inline');
+        stTag.append(withIcon(stMeta.icon, stMeta.label));
+        right.append(stTag);
+      }
+      if (p.comments?.length) {
+        const cmtTag = el('span', 'mkt-code mkt-ic-inline');
+        cmtTag.append(withIcon('chat', `Rải ${p.comments.length} cmt`));
+        right.append(cmtTag);
+      }
+      const ok = p.status === 'published';
+      const fail = p.status === 'failed';
+      const statusTxt = ok ? 'Đã đăng' : fail ? 'Thất bại' : p.status === 'publishing' ? 'Đang đăng…' : 'Chờ đến giờ';
+      right.append(el('span', `mkt-pill ${ok ? 'is-ok' : fail ? 'is-warn' : ''}`, statusTxt));
+      head.append(el('strong', null, p.title || 'Bài đăng tự động'), right);
+
+      const fpName = p.fanpageName || fanpages.find((f) => f.id === p.fanpageId)?.name || 'Kênh đăng';
+      const ts = Number(p.publishedAt || p.scheduledAt || p.updatedAt || p.createdAt || 0);
+      const timeLbl = ok ? 'Đăng lúc' : 'Lịch chạy';
+      const meta = el('div', 'mkt-muted', `${fpName}${ts ? ` · ${timeLbl}: ${new Date(ts).toLocaleString('vi-VN')}` : ''}`);
+      const previewTxt = String(p.body || '').replace(/\s+/g, ' ').trim();
+      const desc = el('div', 'mkt-path', previewTxt.length > 150 ? `${previewTxt.slice(0, 150)}…` : previewTxt);
+
+      item.append(head, meta, desc);
+      if (fail && p.lastError) {
+        item.append(el('div', 'mkt-banner mkt-banner--warn', `Lỗi: ${p.lastError}`));
+      }
+      const act = el('div', 'mkt-row');
+      const rerunBtn = el('button', 'btn btn--confirm btn--sm');
+      rerunBtn.type = 'button';
+      rerunBtn.append(withIcon('refresh', 'Chạy lại bài này'));
+      rerunBtn.addEventListener('click', () => {
+        pendingRerunPost = p;
+        setTab('schedule');
+      });
+      act.append(rerunBtn);
+      if (!ok) {
+        const cancelBtn = el('button', 'btn btn--sm');
+        cancelBtn.type = 'button';
+        cancelBtn.append(withIcon('trash', 'Huỷ lịch bài này'));
+        cancelBtn.addEventListener('click', async () => {
+          const r = await apiPost('/api/social/posts/delete', { id: p.id });
+          if (r?.ok) { toast('Đã huỷ bài khỏi lịch'); await loadState(); }
+          else toast(r?.error || 'Không huỷ được');
+        });
+        act.append(cancelBtn);
+      }
+      item.append(act);
+      pList.append(item);
+    }
+
+    pPager.hidden = totalPages <= 1;
+    if (totalPages > 1) {
+      const prevBtn = el('button', 'btn btn--sm');
+      prevBtn.type = 'button';
+      prevBtn.disabled = calPostPage <= 1;
+      prevBtn.append(withIcon('back', 'Trước'));
+      prevBtn.addEventListener('click', () => { if (calPostPage > 1) { calPostPage -= 1; renderGroupPosts(); } });
+      const info = el('span', 'mkt-pager-info', `Trang ${calPostPage} / ${totalPages} (${items.length} bài)`);
+      const nextBtn = el('button', 'btn btn--sm');
+      nextBtn.type = 'button';
+      nextBtn.disabled = calPostPage >= totalPages;
+      nextBtn.append(withIcon('chevron', 'Sau'));
+      nextBtn.addEventListener('click', () => { if (calPostPage < totalPages) { calPostPage += 1; renderGroupPosts(); } });
+      pPager.replaceChildren(prevBtn, info, nextBtn);
+    }
+  };
+
+  btnInstant.addEventListener('click', () => { calPostGroup = 'instant'; calPostPage = 1; renderGroupPosts(); });
+  btnScheduled.addEventListener('click', () => { calPostGroup = 'scheduled'; calPostPage = 1; renderGroupPosts(); });
+  renderGroupPosts();
+
+  postsCard.append(pList, pPager);
+  frag.append(postsCard);
+  return frag;
 }
 
 function renderSocialView(viewId) {
@@ -2438,8 +3308,6 @@ function renderSocialView(viewId) {
 
   if (viewId === 'approval') {
     frag.append(renderApprovalCenter({ campaign: c, social, companyData: mktState.companyData || [], apiPost, toast, loadState }));
-  } else if (viewId === 'calendar') {
-    frag.append(renderCalendarAndQueue({ campaign: c, social, apiPost, toast, loadState }));
   } else {
     frag.append(renderReportsAndLogs({
       campaign: c,
@@ -2460,8 +3328,9 @@ function render() {
   if (!bodyEl) return;
   bodyEl.replaceChildren();
   if (tabNow === 'autopost') bodyEl.append(renderScheduleModeCard(divDepts(selectedDivision), activeDivision()));
+  else if (tabNow === 'calendar') bodyEl.append(renderAutoPostCalendarTab());
   else if (tabNow === 'campaigns') bodyEl.append(renderCampaignsTab());
-  else if (tabNow === 'approval' || tabNow === 'calendar' || tabNow === 'analytics') bodyEl.append(renderSocialView(tabNow));
+  else if (tabNow === 'approval' || tabNow === 'analytics') bodyEl.append(renderSocialView(tabNow));
   else if (tabNow === 'new') bodyEl.append(renderNewTab());
   else if (tabNow === 'channels') bodyEl.append(renderChannelsTab());
   else if (tabNow === 'data') bodyEl.append(renderDataTab());

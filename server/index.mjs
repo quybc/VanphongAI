@@ -53,6 +53,7 @@ import { pickLang, createT } from '../src/i18n/index.js';
 import { createLiftService } from './lift-service.mjs';
 import { dataDir } from './data-dir.mjs';
 import { createMarketingAgency } from './marketing/agency.mjs';
+import { createAccountStore } from './auth/accounts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.OFFICE_PORT) || 4310;
@@ -65,6 +66,7 @@ const SESS_DIR = path.join(CLAUDE_DIR, 'sessions');
 // OFFICE_LOG: append the server's output to a file (the Windows sign-in script has nowhere else to put it)
 if (process.env.OFFICE_LOG) { const out = fs.createWriteStream(process.env.OFFICE_LOG, { flags: 'a' }); process.stdout.write = process.stderr.write = out.write.bind(out); }
 const DATA_DIR = dataDir(ROOT);   // tests and a second dev copy use their own
+const accounts = createAccountStore({ rootDir: ROOT, dataDir: DATA_DIR });
 // what you pinned for each conversation ("Ghi nhớ cho Claude", further down): read before any session is shown
 const PINS_FILE = path.join(DATA_DIR, 'pins.json'), PIN_MAX = 12, PIN_LEN = 500;
 let pins = {}; try { pins = JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) || {}; } catch { /* none yet */ }
@@ -1301,20 +1303,48 @@ function lanUrl(withToken = true) {
 // SameSite=Lax, not Strict: opening the address from another app (the camera's QR code, a link in a chat) is a visit from
 // elsewhere, and Strict would leave the cookie behind and ask for the PIN again. A POST from another site still goes
 // without it, and every POST checks its Origin as well.
-const COOKIE = 'office_pin', KEEP_DAYS = 365, VISIT_MS = 12 * 3600e3;
+const COOKIE = 'office_pin', USER_COOKIE = 'office_user', KEEP_DAYS = 365, USER_KEEP_DAYS = 30, VISIT_MS = 12 * 3600e3;
 const sign = (exp, kind = '') => crypto.createHmac('sha256', TOKEN).update(`pin:${exp}:${kind ? `${kind}:` : ''}${currentPin()}`).digest('base64url');
+const signUser = (username, exp, kind = '') => crypto.createHmac('sha256', TOKEN).update(`user:${username}:${exp}:${kind}`).digest('base64url');
 const sameBytes = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 function pinCookie(req, keep = true) {
   const kind = keep ? 'k' : 's', exp = Date.now() + (keep ? KEEP_DAYS * 86400e3 : VISIT_MS);
   return `${COOKIE}=${exp}.${kind}.${sign(exp, kind)};${keep ? ` Max-Age=${KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
+}
+function userCookie(req, username, keep = true) {
+  const kind = keep ? 'k' : 's', exp = Date.now() + (keep ? USER_KEEP_DAYS * 86400e3 : VISIT_MS);
+  const safeUser = encodeURIComponent(username);
+  return `${USER_COOKIE}=${safeUser}.${exp}.${kind}.${signUser(username, exp, kind)};${keep ? ` Max-Age=${USER_KEEP_DAYS * 86400};` : ''} Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
+}
+function clearUserCookie(req) {
+  return `${USER_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${req?.viaTunnel ? '; Secure' : ''}`;
 }
 /** The phone's cookie when it's good: { exp, keep } (one from before "Remember this device" counts as kept). */
 function pinCookieOf(req) {
   const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.(?:([ks])\\.)?([\\w-]+)`).exec(String(req.headers.cookie || ''));
   return m && Number(m[1]) > Date.now() && sameBytes(m[3], sign(m[1], m[2] || '')) ? { exp: Number(m[1]), keep: m[2] !== 's' } : null;
 }
-const cookieOk = (req) => !!pinCookieOf(req);
-function authorized(req, url) { return isLoopback(req) || (!req.viaTunnel && sameBytes(url.searchParams.get('k') || '', TOKEN)) || cookieOk(req); }
+function userCookieOf(req) {
+  const m = new RegExp(`(?:^|;\\s*)${USER_COOKIE}=([^.;]+)\\.(\\d+)\\.([ks])\\.([\\w-]+)`).exec(String(req.headers.cookie || ''));
+  if (!m) return null;
+  let username = '';
+  try { username = decodeURIComponent(m[1]); } catch { return null; }
+  const exp = Number(m[2]);
+  const kind = m[3];
+  if (exp <= Date.now() || !sameBytes(m[4], signUser(username, exp, kind))) return null;
+  const u = accounts.getUser(username);
+  return u && u.enabled ? u : null;
+}
+const cookieOk = (req) => !!pinCookieOf(req) || !!userCookieOf(req);
+function currentAuthUser(req, url) {
+  const u = userCookieOf(req);
+  if (u) return u;
+  if (!req.viaTunnel && url && sameBytes(url.searchParams.get('k') || '', TOKEN)) {
+    return { username: 'admin', displayName: 'Quản trị viên', role: 'admin', enabled: true };
+  }
+  return null;
+}
+function authorized(req, url) { return !!currentAuthUser(req, url) || cookieOk(req); }
 
 // 6 digits (at least) is a million guesses: 5 wrong tries lock that address for 15 minutes, and 20 wrong tries from anywhere
 // lock the PIN page for everyone for 15 minutes, so guessing it would take years.
@@ -1364,6 +1394,32 @@ function pinPage(res, code, msg = '', locked = false) {
 <input name="pin" inputmode="numeric" pattern="\\d{6,10}" maxlength="10" autocomplete="one-time-code" required autofocus aria-label="${esc(tr('server.pin.label'))}" ${locked ? 'disabled' : ''}>
 <label class="keep"><input type="checkbox" name="keep" value="1" checked ${locked ? 'disabled' : ''}><span>${esc(tr('server.pin.keep'))}<small>${esc(tr('server.pin.keepHint'))}</small></span></label>
 <button type="submit" ${locked ? 'disabled' : ''}>${esc(tr('server.pin.submit'))}</button>${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ''}</form></body></html>`);
+}
+function loginPage(res, code, msg = '', locked = false) {
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }).end(`<!doctype html>
+<html lang="${prefs.lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Đăng nhập · Văn phòng AI</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0b1020;color:#f1f5f9;font:15px/1.5 system-ui,-apple-system,sans-serif;padding:16px}
+.card{width:100%;max-width:390px;background:#131b31;border:1px solid rgba(148,163,184,.24);border-radius:18px;padding:28px 24px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.ico{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:grid;place-items:center;font-weight:800;font-size:1.1rem;margin-bottom:12px}
+h1{font-size:1.2rem;margin:0 0 4px}p.sub{margin:0 0 18px;color:#94a3b8;font-size:.86rem}
+label.lbl{display:block;font-size:.8rem;font-weight:600;color:#cbd5e1;margin:12px 0 5px}
+input[type=text],input[type=password]{width:100%;padding:11px 13px;border-radius:10px;border:1px solid rgba(148,163,184,.3);background:#0b1020;color:#f8fafc;font:inherit;outline:none}
+input[type=text]:focus,input[type=password]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.25)}
+.keep{display:flex;gap:8px;align-items:center;margin:14px 0 0;cursor:pointer;font-size:.86rem;color:#cbd5e1}.keep input{width:17px;height:17px;accent-color:#6366f1}
+button{margin-top:16px;width:100%;height:44px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;font:600 .95rem system-ui;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}.err{color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.35);padding:9px 11px;border-radius:9px;margin:12px 0 0;font-size:.84rem}</style></head>
+<body><form class="card" method="post" action="/login" autocomplete="on">
+<div class="ico">AI</div><h1>Đăng nhập Văn phòng AI</h1>
+<p class="sub">Sử dụng tài khoản do Quản trị viên cấp để truy cập hệ thống.</p>
+<label class="lbl" for="u">Tên đăng nhập</label>
+<input id="u" name="username" type="text" autocomplete="username" required autofocus ${locked ? 'disabled' : ''}>
+<label class="lbl" for="p">Mật khẩu</label>
+<input id="p" name="password" type="password" autocomplete="current-password" required ${locked ? 'disabled' : ''}>
+<label class="keep"><input type="checkbox" name="keep" value="1" checked ${locked ? 'disabled' : ''}><span>Ghi nhớ đăng nhập 30 ngày</span></label>
+<button type="submit" ${locked ? 'disabled' : ''}>Đăng nhập</button>
+${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ''}
+</form></body></html>`);
 }
 const lockMsg = (until) => tr('server.pin.locked', { n: Math.max(1, Math.ceil((until - Date.now()) / 60e3)) });
 
@@ -2728,6 +2784,68 @@ const server = http.createServer((req, res) => {
   // answers to approvals (when the Mac allows them), the page's presence, the chat and work (when the Mac allows it; the
   // prompt helper's rewrite too). Everything else that changes something stays on the Mac and the home network.
   if (req.viaTunnel && req.method !== 'GET' && req.method !== 'HEAD' && !['/pin', '/api/pin', '/api/perm', '/api/presence', '/api/chat', '/api/tasks', '/api/tasks/stop', '/api/tasks/steer', '/api/prompt/rewrite', '/api/push', '/api/quick', '/api/loop', '/api/ci', '/api/pins', '/api/denied', '/api/undo'].includes(url.pathname)) { json(res, 403, { ok: false, message: tr('server.api.approveOnMac') }); return; }
+  if (url.pathname === '/login' && (req.method === 'GET' || req.method === 'POST')) {
+    const ip = clientIp(req);
+    if (userCookieOf(req)) { res.writeHead(303, { Location: '/' }).end(); return; }
+    const until = pinLockedUntil(ip);
+    if (until) { loginPage(res, 429, lockMsg(until), true); return; }
+    if (req.method === 'GET') { loginPage(res, 200); return; }
+    const sameOrigin = sameOriginOf(req);
+    if (!sameOrigin) { res.writeHead(403).end(); return; }
+    readForm(req).then((f) => {
+      const uname = String(f.get('username') || '').trim();
+      const pass = String(f.get('password') || '');
+      const u = accounts.verifyLogin(uname, pass);
+      if (u) {
+        pinFails.delete(ip);
+        fsp.appendFile(ACTION_LOG, `${new Date().toISOString()} login ok ${u.username} ${ip}\n`).catch(() => {});
+        res.writeHead(303, { Location: '/', 'Set-Cookie': userCookie(req, u.username, f.get('keep') === '1'), 'Cache-Control': 'no-store' }).end();
+        return;
+      }
+      const left = pinFailed(ip);
+      fsp.appendFile(ACTION_LOG, `${new Date().toISOString()} login wrong ${uname} ${ip}\n`).catch(() => {});
+      const lockedNow = pinLockedUntil(ip);
+      if (lockedNow) loginPage(res, 429, lockMsg(lockedNow), true);
+      else loginPage(res, 401, `Sai tên đăng nhập hoặc mật khẩu (còn ${left} lần thử).`);
+    });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': clearUserCookie(req), 'Cache-Control': 'no-store' }).end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/auth/users')) {
+    const sameOrigin = sameOriginOf(req);
+    const me = currentAuthUser(req, url);
+    if (!me || me.role !== 'admin' || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) {
+      json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới có quyền quản lý tài khoản.' });
+      return;
+    }
+    readJson(req).then((b) => {
+      if (url.pathname === '/api/auth/users') {
+        const out = accounts.createUser(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/auth/users/toggle') {
+        const out = accounts.toggleUser(b?.username, me.username);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/auth/users/password') {
+        const out = accounts.resetPassword(b?.username, b?.password);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/auth/users/delete') {
+        const out = accounts.deleteUser(b?.username, me.username);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
   if (url.pathname === '/pin' && (req.method === 'GET' || req.method === 'POST')) {
     const ip = clientIp(req);
     if (isLoopback(req) || cookieOk(req)) { res.writeHead(303, { Location: '/' }).end(); return; }
@@ -3441,8 +3559,18 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (!authorized(req, url)) {
-    if (url.pathname === '/' || url.pathname === '/index.html') res.writeHead(303, { Location: '/pin' }).end();
-    else json(res, 401, { ok: false, message: tr('server.pin.needed') });
+    if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/panel') res.writeHead(303, { Location: '/login' }).end();
+    else json(res, 401, { ok: false, message: 'Vui lòng đăng nhập tài khoản để tiếp tục.' });
+    return;
+  }
+  if (url.pathname === '/api/auth/me') {
+    json(res, 200, { ok: true, user: currentAuthUser(req, url) });
+    return;
+  }
+  if (url.pathname === '/api/auth/users') {
+    const me = currentAuthUser(req, url);
+    if (!me || me.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới xem được danh sách tài khoản.' }); return; }
+    json(res, 200, { ok: true, users: accounts.listUsers() });
     return;
   }
   if (url.pathname === '/api/chat') { json(res, 200, chatOut()); return; }

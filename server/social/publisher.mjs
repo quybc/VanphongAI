@@ -13,12 +13,19 @@ function isPermanentHttpError(status, errJson) {
 }
 
 function buildPostMessage(post) {
-  const parts = [String(post.body || '').trim()];
-  if (post.ctaLink && !String(post.body || '').includes(post.ctaLink) && !/^\[CẦN ĐIỀN/i.test(post.ctaLink)) {
+  const bodyStr = String(post.body || '').trim();
+  const parts = [bodyStr];
+  if (post.ctaLink && !bodyStr.includes(post.ctaLink) && !/^\[CẦN ĐIỀN/i.test(post.ctaLink)) {
     parts.push(`👉 ${post.ctaLink}`);
   }
-  if (post.hashtags) parts.push(String(post.hashtags).trim());
-  return parts.filter(Boolean).join('\n\n').trim();
+  const rawTags = String(post.hashtags || '').trim();
+  if (rawTags) {
+    const missingTags = rawTags
+      .split(/\s+/)
+      .filter((t) => t && !bodyStr.toLowerCase().includes(t.toLowerCase()));
+    if (missingTags.length) parts.push(missingTags.join(' '));
+  }
+  return parts.filter(Boolean).join('\n').trim();
 }
 
 function graphBase(fanpage) {
@@ -167,40 +174,79 @@ export async function dispatchToOfficialApi({ post, fanpage, rootDir = '' }) {
       throw err;
     }
     const base = graphBase(fanpage);
-    const rawFirstMedia = Array.isArray(post.mediaUrls) ? String(post.mediaUrls[0] || '').trim() : '';
-    const localMedia = await readLocalMediaFile(rawFirstMedia, rootDir);
+    const allMedia = Array.isArray(post.mediaUrls) ? post.mediaUrls.map((u) => String(u || '').trim()).filter(Boolean) : [];
     let pid = '';
-    if (localMedia) {
-      const form = new FormData();
-      form.append('source', new Blob([localMedia.buf], { type: localMedia.mime }), localMedia.fileName);
-      if (message) form.append('caption', message);
-      form.append('access_token', fanpage.access_token);
-      const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
-        method: 'POST',
-        body: form,
-      });
-      pid = String(res.post_id || res.id || '');
-    } else if (firstImage) {
-      const body = new URLSearchParams({
-        url: firstImage,
-        caption: message,
-        access_token: fanpage.access_token,
-      });
-      const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body,
-      });
-      pid = String(res.post_id || res.id || '');
-    } else {
-      const params = { message, access_token: fanpage.access_token };
-      if (post.ctaLink && /^https?:\/\//i.test(post.ctaLink)) params.link = post.ctaLink;
+    if (allMedia.length > 1) {
+      // Multi-photo Facebook post: upload each photo unpublished, then attach to /{page_id}/feed
+      const attached = [];
+      for (const rawM of allMedia.slice(0, 8)) {
+        const lm = await readLocalMediaFile(rawM, rootDir);
+        const pubUrl = toPublicMediaUrl(rawM);
+        let upRes = null;
+        if (lm) {
+          const form = new FormData();
+          form.append('source', new Blob([lm.buf], { type: lm.mime }), lm.fileName);
+          form.append('published', 'false');
+          form.append('access_token', fanpage.access_token);
+          upRes = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, { method: 'POST', body: form });
+        } else if (pubUrl) {
+          const body = new URLSearchParams({ url: pubUrl, published: 'false', access_token: fanpage.access_token });
+          upRes = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body,
+          });
+        }
+        if (upRes?.id) attached.push(String(upRes.id));
+      }
+      if (!attached.length) {
+        const err = new Error('Missing or invalid image file');
+        err.permanent = true;
+        throw err;
+      }
+      const feedParams = new URLSearchParams({ message, access_token: fanpage.access_token });
+      attached.forEach((fid, idx) => feedParams.set(`attached_media[${idx}]`, JSON.stringify({ media_fbid: fid })));
       const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/feed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(params),
+        body: feedParams,
       });
       pid = String(res.id || '');
+    } else {
+      const rawFirstMedia = allMedia[0] || '';
+      const localMedia = await readLocalMediaFile(rawFirstMedia, rootDir);
+      if (localMedia) {
+        const form = new FormData();
+        form.append('source', new Blob([localMedia.buf], { type: localMedia.mime }), localMedia.fileName);
+        if (message) form.append('caption', message);
+        form.append('access_token', fanpage.access_token);
+        const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
+          method: 'POST',
+          body: form,
+        });
+        pid = String(res.post_id || res.id || '');
+      } else if (firstImage) {
+        const body = new URLSearchParams({
+          url: firstImage,
+          caption: message,
+          access_token: fanpage.access_token,
+        });
+        const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/photos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body,
+        });
+        pid = String(res.post_id || res.id || '');
+      } else {
+        const params = { message, access_token: fanpage.access_token };
+        if (post.ctaLink && /^https?:\/\//i.test(post.ctaLink)) params.link = post.ctaLink;
+        const res = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/feed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams(params),
+        });
+        pid = String(res.id || '');
+      }
     }
 
     // Sequentially publish product comments under the created Facebook post when provided.

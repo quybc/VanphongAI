@@ -896,8 +896,10 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     const curMin = d.getHours() * 60 + d.getMinutes();
     if (curMin < targetMin) return false;
     if (sch.cadence === 'weekly') {
-      const wantDay = Number.isInteger(Number(sch.weekday)) ? Number(sch.weekday) : 1;
-      if (d.getDay() !== wantDay) return false;
+      const wantDays = Array.isArray(sch.weekdays) && sch.weekdays.length
+        ? sch.weekdays.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+        : [Number.isInteger(Number(sch.weekday)) ? Number(sch.weekday) : 1];
+      if (!wantDays.includes(d.getDay())) return false;
     }
     return true;
   }
@@ -939,6 +941,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
         tone: sch.tone || '',
         seoKeywords: sch.seoKeywords || '',
         mediaSpec: sch.mediaSpec || '',
+        mediaUrls: sch.mediaUrls || [],
         title: titleWithDate,
         product: sch.product || sch.title,
         channels: 'TikTok Shop, Shopee, Facebook, Pancake',
@@ -974,7 +977,12 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     }
 
     const time = /^\d{1,2}:\d{2}$/.test(String(input?.time || '')) ? String(input.time).padStart(5, '0') : '08:30';
-    const weekday = Number.isInteger(Number(input?.weekday)) ? Math.max(0, Math.min(6, Number(input.weekday))) : 1;
+    const rawWeekday = Number.isInteger(Number(input?.weekday)) ? Math.max(0, Math.min(6, Number(input.weekday))) : 1;
+    const rawWeekdays = Array.isArray(input?.weekdays)
+      ? [...new Set(input.weekdays.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b)
+      : [];
+    const weekdays = rawWeekdays.length ? rawWeekdays : [rawWeekday];
+    const weekday = weekdays[0];
     const intervalHours = Math.max(1, Math.min(24, Number(input?.intervalHours) || 6));
     const postStyle = ['photo', 'color_comments', 'text'].includes(input?.postStyle) ? input.postStyle : '';
     const bgColor = postStyle === 'color_comments' ? (String(input?.bgColor || '#D80027').trim().slice(0, 32) || '#D80027') : '';
@@ -993,6 +1001,9 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     const tone = String(input?.tone || '').trim().slice(0, 120);
     const seoKeywords = String(input?.seoKeywords || '').trim().slice(0, 300);
     const mediaSpec = String(input?.mediaSpec || '').trim().slice(0, 500);
+    const mediaUrls = Array.isArray(input?.mediaUrls)
+      ? input.mediaUrls.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 8)
+      : (mediaSpec ? [mediaSpec] : []);
 
     const sch = {
       id: `sch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1008,6 +1019,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       tone,
       seoKeywords,
       mediaSpec,
+      mediaUrls,
       title,
       deptId,
       prompt,
@@ -1015,6 +1027,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       cadence,
       time,
       weekday,
+      weekdays,
       intervalHours,
       enabled: true,
       createdAt: Date.now(),
@@ -1372,6 +1385,44 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
 
   async function publishDirectFromWizard(rawInput = {}) {
     const store = ensureSocialStore();
+    if (rawInput?.sourcePostId) {
+      const src = store.getPost(String(rawInput.sourcePostId));
+      if (!src) return { ok: false, error: 'Không tìm thấy bài viết gốc để chạy lại.' };
+      const fp = store.getFanpage(src.fanpageId);
+      if (!fp || !fp.enabled) return { ok: false, error: 'Fanpage của bài viết này hiện không khả dụng.' };
+      const now = Date.now();
+      const day = new Date(now).toLocaleDateString('sv-SE');
+      const id = `${day}-direct-rerun-${Math.random().toString(36).slice(2, 6)}`;
+      const cloned = [{
+        id: `post-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        campaignId: id,
+        fanpageId: src.fanpageId,
+        platform: src.platform || fp.platform,
+        postCode: src.postCode || 'POST-01',
+        title: src.title,
+        body: src.body,
+        hashtags: src.hashtags || '',
+        ctaLink: src.ctaLink || '',
+        postStyle: src.postStyle || 'photo',
+        bgColor: src.bgColor || '',
+        mediaPrompt: src.mediaPrompt || '',
+        mediaUrls: Array.isArray(src.mediaUrls) ? src.mediaUrls : [],
+        comments: Array.isArray(src.comments) ? src.comments : [],
+        scheduledAt: now,
+        dedupKey: `${id}:${src.fanpageId}:${now}`,
+        status: 'approved',
+      }];
+      const saved = store.upsertPosts(id, cloned);
+      if (saved.length) store.approvePosts(saved.map((p) => p.id), 'director');
+      const res = saved.length ? await publishPostNow(saved[0].id, 'director') : { ok: false, error: 'Không tạo được bản chạy lại' };
+      broadcastCampaigns();
+      return {
+        ok: Boolean(res?.ok),
+        publishedCount: res?.ok ? 1 : 0,
+        error: res?.ok ? '' : (res?.error || 'Không chạy lại được bài viết'),
+        social: getSocialState(),
+      };
+    }
     const sch = rawInput?.scheduleId ? schedules.find((x) => x.id === String(rawInput.scheduleId)) : null;
     if (rawInput?.scheduleId && !sch) return { ok: false, error: 'Không tìm thấy lịch định kỳ.' };
     const input = sch
@@ -1383,6 +1434,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
         seoKeywords: sch.seoKeywords || '',
         product: sch.product || '',
         mediaSpec: sch.mediaSpec || '',
+        mediaUrls: sch.mediaUrls || [],
         seedComments: typeof sch.seedComments === 'boolean' ? sch.seedComments : undefined,
         commentLink: sch.commentLink || '',
         commentProducts: sch.commentProducts || [],
@@ -1404,6 +1456,9 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     const seoKeywords = String(input?.seoKeywords || '').trim().slice(0, 300);
     const product = String(input?.product || '').trim().slice(0, 200);
     const mediaSpec = String(input?.mediaSpec || '').trim().slice(0, 500);
+    const mediaUrls = Array.isArray(input?.mediaUrls)
+      ? input.mediaUrls.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 8)
+      : (mediaSpec ? [mediaSpec] : []);
     const seedComments = typeof input?.seedComments === 'boolean' ? input.seedComments : postStyle === 'color_comments';
     const commentLink = String(input?.commentLink || '').trim().slice(0, 400);
     const commentProducts = Array.isArray(input?.commentProducts) ? input.commentProducts.slice(0, 8) : [];
@@ -1453,6 +1508,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       commentProducts,
       seoKeywords,
       mediaSpec,
+      mediaUrls,
       approvalMode: 'manual',
     };
     const campaign = {

@@ -256,6 +256,8 @@ mark.mkt-attn { background: rgba(250, 204, 21, .22); color: #FEF08A; border: 1px
 .mkt-chk input { width: auto; margin: 0; accent-color: var(--accent, #f59e0b); }
 
 .mkt-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mkt-presets .btn.is-on { border-color: #7C3AED; background: rgba(124, 58, 237, .26); color: #F8FAFC; font-weight: 700; box-shadow: 0 0 0 1px rgba(124, 58, 237, .45); }
+.mkt-week-summary { font-size: .74rem; color: #A78BFA; font-weight: 600; }
 .mkt-sched-list { display: grid; gap: 8px; }
 .mkt-sched { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card-2); }
 .mkt-sched.is-paused { opacity: .68; }
@@ -827,4 +829,111 @@ mark.mkt-attn { background: rgba(250, 204, 21, .22); color: #FEF08A; border: 1px
   }
   .mkt-pager { flex-wrap: wrap; justify-content: center; }
   .mkt-pager .btn { min-height: 38px; padding: 6px 12px; }
+}
+
+/* Searchable Product Picker Modal (handles 60+ catalog items cleanly) */
+.mkt-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mkt-picker-selected {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, .55);
+  background: rgba(79, 70, 229, .16);
+}
+.mkt-xprod--chip { padding-right: 6px; }
+.mkt-chip-rm {
+  border: 0;
+  background: rgba(255, 255, 255, .10);
+  color: #E2E8F0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 4px;
+}
+.mkt-chip-rm:hover { background: rgba(239, 68, 68, .45); color: #FFFFFF; }
+.mkt-chip-rm .ic { width: 12px; height: 12px; }
+
+.mkt-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(4, 7, 15, .74);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.mkt-modal {
+  width: min(740px, 100%);
+  max-height: 86vh;
+  background: #0F172A;
+  border: 1px solid rgba(148, 163, 184, .26);
+  border-radius: 14px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .65);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mkt-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mkt-modal-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mkt-modal-search {
+  flex: 1;
+  min-width: 200px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, .28);
+  background: rgba(15, 23, 42, .85);
+  color: #F8FAFC;
+  font: inherit;
+  font-size: .84rem;
+}
+.mkt-modal-search:focus {
+  outline: none;
+  border-color: #6366F1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, .25);
+}
+.mkt-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.mkt-picker-grid .mkt-xprod {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+.mkt-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, .16);
 }
