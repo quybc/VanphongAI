@@ -322,10 +322,19 @@ export function renderProductCatalogCard({ cur, apiPost, toast, onSaved }) {
     });
   }
 
-  addBtn.addEventListener('click', () => {
+  function addProductRow() {
     rows.push({ sku: `SP-${String(rows.length + 1).padStart(2, '0')}`, name: '', price: '', unit: '', cost: '', stock: '', note: '', imageUrl: '', link: '' });
     renderRows();
-  });
+  }
+
+  addBtn.addEventListener('click', addProductRow);
+
+  const bottomAddBtn = el('button', 'btn btn--sm btn--primary');
+  bottomAddBtn.type = 'button';
+  bottomAddBtn.append(withIcon('plus', 'Thêm sản phẩm'));
+  bottomAddBtn.addEventListener('click', addProductRow);
+  const bottomToolbar = el('div', 'mkt-row');
+  bottomToolbar.append(bottomAddBtn);
 
   sampleBtn.addEventListener('click', () => {
     const hasOnlyEmpty = rows.length === 1 && !rows[0].name.trim() && !rows[0].price.trim();
@@ -342,7 +351,7 @@ export function renderProductCatalogCard({ cur, apiPost, toast, onSaved }) {
   }
 
   const tableWrap = el('div', 'mkt-form');
-  tableWrap.append(unitDatalist, toolbar, csvBox, listEl, localImgHint);
+  tableWrap.append(unitDatalist, toolbar, csvBox, listEl, bottomToolbar, localImgHint);
   renderRows();
 
   const rawWrap = el('div', 'mkt-form');
