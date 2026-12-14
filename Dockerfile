@@ -1,6 +1,6 @@
-FROM node:22-bookworm-slim
+FROM node:22-alpine
 
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+RUN apk update && apk upgrade --no-cache
 
 WORKDIR /app
 
@@ -8,7 +8,7 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
 ENV NODE_ENV=production
 ENV OFFICE_HOST=0.0.0.0
