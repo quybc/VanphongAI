@@ -875,9 +875,9 @@ const SCHEDULE_POST_STYLES = [
     id: 'text',
     icon: 'file',
     tone: 'violet',
-    label: 'Bài chữ',
-    desc: 'Bài viết đời thường, hỏi đáp hoặc chia sẻ không đính ảnh',
-    tag: 'Định dạng: Text thuần',
+    label: 'Rải bình luận theo bài viết',
+    desc: 'Lọc bài viết có sẵn trên Fanpage và rải comment sản phẩm chống spam',
+    tag: 'Định dạng: Rải Cmt Page',
     contentType: 'Bài chữ ngắn gọn (Kiểu Shop thật)',
     samplePrompt: '✨ Viết bài chữ ngắn gọn kiểu chia sẻ thật / hỏi đáp tương tác kèm icon bắt mắt với khách hàng quen của shop, không đính kèm ảnh.',
   },
@@ -1300,6 +1300,7 @@ function renderSocialScheduleWizard({
     { num: 4, title: 'Lên lịch & xuất bản' },
   ];
   const stepBtns = new Map();
+  const stepLines = [];
   const cards = new Map();
   const setActiveStep = (n, scroll = false) => {
     for (const [k, b] of stepBtns.entries()) b.classList.toggle('is-on', k === n);
@@ -1313,7 +1314,11 @@ function renderSocialScheduleWizard({
     b.addEventListener('click', () => setActiveStep(st.num, true));
     stepBar.append(b);
     stepBtns.set(st.num, b);
-    if (idx < stepItems.length - 1) stepBar.append(el('span', 'mkt-wiz-line'));
+    if (idx < stepItems.length - 1) {
+      const ln = el('span', 'mkt-wiz-line');
+      stepLines.push(ln);
+      stepBar.append(ln);
+    }
   });
   form.append(stepBar);
 
@@ -1390,13 +1395,13 @@ function renderSocialScheduleWizard({
       if (!userToggledComments) {
         seedComments = st.id === 'color_comments';
         cmtSwitch.checked = seedComments;
-        xProdWrap.hidden = !seedComments;
       }
       for (const [k, cardBtn] of styleCards.entries()) cardBtn.classList.toggle('is-on', k === curPostStyle);
       swatchField.hidden = curPostStyle !== 'color_comments';
       prodPickWrap.hidden = curPostStyle === 'color_comments';
       mediaExtraWrap.hidden = curPostStyle !== 'photo';
-      setActiveStep(1);
+      syncStyleMode();
+      setActiveStep(curPostStyle === 'text' ? 3 : 1, curPostStyle === 'text');
       updateLivePreview();
     });
     styleGrid.append(b);
@@ -1838,16 +1843,39 @@ function renderSocialScheduleWizard({
   c2.append(prodPickWrap, sec2, variantsBox);
   form.append(c2);
 
-  // Step 3: Cross-sell Product Comment Seeding
+  // Step 3: Cross-sell Product Comment Seeding (both for scheduled post & existing Fanpage posts)
   const cmtSwitch = el('input');
   cmtSwitch.type = 'checkbox';
   cmtSwitch.checked = seedComments;
   const switchLbl = el('label', 'mkt-switch-lbl');
-  switchLbl.append(document.createTextNode('Bật tính năng này'), cmtSwitch, el('span', 'mkt-switch-track'));
-  const c3 = mkWizCard(3, 'Rải comment sản phẩm khác (tự động)', 'AI sẽ tự động gắn các sản phẩm liên quan dưới bình luận để tăng tương tác và bán chéo', switchLbl);
+  switchLbl.append(document.createTextNode('Tự gắn khi đăng bài mới'), cmtSwitch, el('span', 'mkt-switch-track'));
+  const c3 = mkWizCard(3, 'Rải comment sản phẩm vào bài viết', 'Chọn sản phẩm để tự rải dưới bài mới hoặc lọc bài viết có sẵn trên Fanpage và bấm rải (chống spam Facebook)', switchLbl);
+
+  const syncStyleMode = () => {
+    const isSeedOnly = curPostStyle === 'text';
+    if (cards.get(2)) cards.get(2).hidden = isSeedOnly;
+    if (cards.get(4)) cards.get(4).hidden = isSeedOnly;
+    const wizFooter = form.querySelector('.mkt-wiz-footer');
+    if (wizFooter) wizFooter.hidden = isSeedOnly;
+    presetRow.hidden = isSeedOnly;
+    switchLbl.hidden = isSeedOnly;
+    if (typeof pagePostsBox !== 'undefined') pagePostsBox.hidden = !isSeedOnly;
+    if (typeof xCmtPrevBox !== 'undefined') xCmtPrevBox.hidden = isSeedOnly;
+    if (typeof xProdWrap !== 'undefined') xProdWrap.hidden = !isSeedOnly && !seedComments;
+    const s2 = stepBtns.get(2);
+    const s4 = stepBtns.get(4);
+    if (s2) s2.hidden = isSeedOnly;
+    if (s4) s4.hidden = isSeedOnly;
+    stepLines.forEach((ln, idx) => {
+      if (idx === 1 || idx === 2) ln.hidden = isSeedOnly;
+    });
+    const s3Badge = cards.get(3)?.querySelector('.mkt-wiz-badge');
+    const s3Num = stepBtns.get(3)?.querySelector('.mkt-wiz-num');
+    if (s3Badge) s3Badge.textContent = isSeedOnly ? '2' : '3';
+    if (s3Num) s3Num.textContent = isSeedOnly ? '2' : '3';
+  };
 
   const xProdWrap = el('div', 'mkt-form');
-  xProdWrap.hidden = !seedComments;
   const xHeadRow = el('div', 'mkt-sched-head');
   const xCountLbl = el('label', null, '');
   const xActs = el('div', 'mkt-row');
@@ -1862,12 +1890,14 @@ function renderSocialScheduleWizard({
   xHeadRow.append(xCountLbl, xActs);
 
   const xSelectedChips = el('div', 'mkt-xprod-list');
+  let renderPagePostsList = () => {};
   const renderCrossChips = () => {
     const chosen = catalog.filter((item) => selectedCross.has(item.sku || item.name));
     xCountLbl.textContent = `Sản phẩm rải dưới bình luận (đã chọn ${chosen.length} SP):`;
     xSelectedChips.replaceChildren();
     if (!chosen.length) {
       xSelectedChips.append(el('span', 'mkt-muted', 'Chưa chọn sản phẩm nào — bấm "Chọn sản phẩm rải comment" để tìm và tích chọn.'));
+      renderPagePostsList();
       return;
     }
     for (const item of chosen) {
@@ -1889,6 +1919,7 @@ function renderSocialScheduleWizard({
       chip.append(makeProdThumb(item), info, rm);
       xSelectedChips.append(chip);
     }
+    renderPagePostsList();
   };
   openCrossPickerBtn.addEventListener('click', () => {
     openProductPickerModal({
@@ -1907,20 +1938,318 @@ function renderSocialScheduleWizard({
       },
     });
   });
+
+  // Existing Fanpage Posts Filter + Targeted Anti-Spam Comment Seeding
+  const fbOnlyPages = validPages.filter((p) => p.platform === 'facebook');
+  const pagePostsBox = el('div', 'mkt-sec mkt-page-seed');
+  const pagePostsHead = el('div', 'mkt-sched-head');
+  pagePostsHead.append(el('label', 'mkt-sec-head', 'Rải comment vào bài viết có sẵn trên Fanpage'));
+
+  const pageSeedControls = el('div', 'mkt-grid2');
+  const seedPageSel = el('select', 'mkt-select');
+  seedPageSel.setAttribute('aria-label', 'Chọn Fanpage để lọc bài viết');
+  if (!fbOnlyPages.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Chưa có Fanpage Facebook nào được kết nối';
+    seedPageSel.append(opt);
+    seedPageSel.disabled = true;
+  } else {
+    for (const fp of fbOnlyPages) {
+      const opt = document.createElement('option');
+      opt.value = fp.id;
+      opt.textContent = fp.pageName || fp.name;
+      seedPageSel.append(opt);
+    }
+  }
+
+  const seedFilterRow = el('div', 'mkt-row');
+  const seedSearchInp = el('input');
+  seedSearchInp.type = 'search';
+  seedSearchInp.placeholder = 'Lọc bài viết theo nội dung...';
+  seedSearchInp.style.flex = '1';
+  seedSearchInp.style.minWidth = '160px';
+  const loadPostsBtn = el('button', 'btn btn--sm');
+  loadPostsBtn.type = 'button';
+  loadPostsBtn.disabled = !fbOnlyPages.length;
+  loadPostsBtn.append(withIcon('refresh', 'Tải bài viết của Page'));
+  seedFilterRow.append(seedSearchInp, loadPostsBtn);
+  pageSeedControls.append(seedPageSel, seedFilterRow);
+
+  const pagePostsList = el('div', 'mkt-page-posts');
+  const seedActionBar = el('div', 'mkt-row mkt-seed-bar');
+  const seedRunBtn = el('button', 'btn btn--primary');
+  seedRunBtn.type = 'button';
+  const seedSelSummary = el('span', 'mkt-muted', 'Chưa chọn bài viết nào');
+  seedActionBar.append(seedSelSummary, seedRunBtn);
+
+  const seedHistoryBox = el('div', 'mkt-sec mkt-seed-history');
+
+  let fetchedPagePosts = [];
+  let postsLoadError = '';
+  let postsLoadedForPage = '';
+  let selectedSeedPost = null; // { id, message, createdTime, permalinkUrl, pictureUrl }
+
+  let seedPollTimer = 0;
+  const scheduleSeedPoll = (hasPending) => {
+    if (seedPollTimer) { clearTimeout(seedPollTimer); seedPollTimer = 0; }
+    if (!hasPending || !seedHistoryBox.isConnected) return;
+    seedPollTimer = setTimeout(async () => {
+      seedPollTimer = 0;
+      if (!seedHistoryBox.isConnected) return;
+      const r = await apiGet('/api/social/state');
+      if (r?.ok) {
+        mktState.social = r;
+        renderSeedHistory();
+      }
+    }, 4000);
+  };
+
+  const renderSeedHistory = () => {
+    seedHistoryBox.replaceChildren();
+    const runs = mktState.social?.commentSeedRuns || [];
+    const hHead = el('div', 'mkt-row');
+    hHead.append(el('label', 'mkt-sec-head', `Lịch sử & tiến trình rải bình luận (${runs.length})`));
+    const refHistBtn = el('button', 'btn btn--sm');
+    refHistBtn.type = 'button';
+    refHistBtn.append(withIcon('refresh', 'Cập nhật'));
+    refHistBtn.addEventListener('click', async () => {
+      const r = await apiGet('/api/social/state');
+      if (r?.ok) { mktState.social = r; renderSeedHistory(); }
+    });
+    hHead.append(refHistBtn);
+    seedHistoryBox.append(hHead);
+
+    if (!runs.length) {
+      seedHistoryBox.append(el('p', 'mkt-muted', 'Chưa có lượt rải bình luận nào. Chọn 1 bài viết ở trên rồi bấm "Chạy rải bình luận".'));
+      scheduleSeedPoll(false);
+      return;
+    }
+
+    const fpById = new Map((mktState.social?.fanpages || []).map((f) => [f.id, f.pageName || f.name]));
+    const listWrap = el('div', 'mkt-seed-hist-list');
+    for (const run of runs) {
+      const done = run.sent + run.failed;
+      const pct = run.total > 0 ? Math.min(100, Math.round((done / run.total) * 100)) : 0;
+      const isDone = run.pending === 0 && run.paused === 0;
+      const isPaused = run.paused > 0;
+      const card = el('div', 'mkt-seed-hist-item');
+
+      const top = el('div', 'mkt-row');
+      const title = el('b', null, `${fpById.get(run.fanpageId) || 'Fanpage'} · Bài #${run.externalPostId}`);
+      const stPill = el('span', 'mkt-pill');
+      if (isPaused) {
+        stPill.dataset.st = 'pending_review';
+        stPill.textContent = `Tạm dừng (${pct}%)`;
+      } else if (isDone) {
+        stPill.dataset.st = run.failed > 0 && run.sent === 0 ? 'error' : 'approved';
+        stPill.textContent = run.failed ? `Xong (${run.sent}/${run.total}, ${run.failed} lỗi)` : `Hoàn tất 100%`;
+      } else {
+        stPill.dataset.st = 'working';
+        stPill.textContent = `Đang rải ${pct}%`;
+      }
+      top.append(title, stPill);
+
+      const barTrack = el('div', 'mkt-progress-track');
+      const barFill = el('div', `mkt-progress-fill${isPaused ? ' is-paused' : isDone ? ' is-done' : ''}`);
+      barFill.style.width = `${pct}%`;
+      barTrack.append(barFill);
+
+      const meta = el('div', 'mkt-row');
+      const metaLeft = el('small', 'mkt-muted', `Đã gửi ${run.sent}/${run.total} bình luận (${pct}%)${run.pending ? ` · Còn ${run.pending} chờ gửi` : ''}${run.createdAt ? ` · ${new Date(run.createdAt).toLocaleString('vi-VN')}` : ''}`);
+      const acts = el('div', 'mkt-row');
+      if (run.pending > 0) {
+        const pBtn = el('button', 'btn btn--sm');
+        pBtn.type = 'button';
+        pBtn.append(withIcon('pause', 'Tạm dừng'));
+        pBtn.addEventListener('click', async () => {
+          pBtn.disabled = true;
+          const r = await apiPost('/api/social/posts/comments/pause', { postId: run.postId });
+          if (r?.ok) { toast('Đã tạm dừng rải bình luận.'); await loadState(); }
+          else { toast(r?.error || 'Không tạm dừng được'); pBtn.disabled = false; }
+        });
+        acts.append(pBtn);
+      } else if (run.paused > 0) {
+        const rBtn = el('button', 'btn btn--primary btn--sm');
+        rBtn.type = 'button';
+        rBtn.append(withIcon('play', 'Tiếp tục'));
+        rBtn.addEventListener('click', async () => {
+          rBtn.disabled = true;
+          const r = await apiPost('/api/social/posts/comments/resume', { postId: run.postId });
+          if (r?.ok) { toast('Đã tiếp tục rải bình luận.'); await loadState(); }
+          else { toast(r?.error || 'Không tiếp tục được'); rBtn.disabled = false; }
+        });
+        acts.append(rBtn);
+      }
+      meta.append(metaLeft, acts);
+      card.append(top, barTrack, meta);
+      if (run.lastError) card.append(el('small', 'mkt-muted', `Ghi chú: ${run.lastError}`));
+      listWrap.append(card);
+    }
+    seedHistoryBox.append(listWrap);
+    requestAnimationFrame(() => scheduleSeedPoll(runs.some((r) => r.pending > 0)));
+  };
+
+  const syncSeedActionBar = () => {
+    const prodCount = catalog.filter((item) => selectedCross.has(item.sku || item.name)).length;
+    if (!selectedSeedPost) {
+      seedSelSummary.textContent = 'Tích chọn 1 bài viết ở danh sách trên rồi bấm Chạy';
+    } else {
+      const sn = (selectedSeedPost.message || `Bài #${selectedSeedPost.id}`).replace(/\s+/g, ' ').trim();
+      seedSelSummary.textContent = `Đã chọn: ${sn.length > 52 ? `${sn.slice(0, 52)}…` : sn}`;
+    }
+    seedRunBtn.disabled = !selectedSeedPost || prodCount === 0;
+    seedRunBtn.replaceChildren(withIcon(
+      'play',
+      prodCount === 0
+        ? 'Chọn sản phẩm ở trên trước'
+        : !selectedSeedPost
+          ? 'Chọn 1 bài viết để chạy'
+          : `Chạy rải bình luận (${prodCount} SP)`,
+    ));
+  };
+
+  seedRunBtn.addEventListener('click', async () => {
+    if (!selectedSeedPost) return;
+    const keys = [...selectedCross].filter((k) => catalog.some((it) => (it.sku || it.name) === k));
+    if (!keys.length) { toast('Hãy chọn ít nhất 1 sản phẩm ở trên trước khi chạy.'); return; }
+    seedRunBtn.disabled = true;
+    const r = await apiPost('/api/social/fanpages/posts/seed-comments', {
+      fanpageId: seedPageSel.value,
+      externalPostId: selectedSeedPost.id,
+      postMessage: selectedSeedPost.message || '',
+      productKeys: keys,
+      commentLink: fCmtLink.inp.value.trim(),
+    });
+    if (r?.ok) {
+      toast(`Đã bắt đầu rải từ từ ${r.queuedCount} bình luận chống spam!`);
+      if (r.social) mktState.social = r.social;
+      renderSeedHistory();
+      syncSeedActionBar();
+      loadState().catch(() => {});
+    } else {
+      toast(r?.error || 'Không thể chạy rải bình luận.');
+      syncSeedActionBar();
+    }
+  });
+
+  renderPagePostsList = () => {
+    pagePostsList.replaceChildren();
+    if (!fbOnlyPages.length) {
+      pagePostsList.append(el('p', 'mkt-muted', 'Kết nối Fanpage Facebook ở tab Kênh đăng để tải và rải bình luận vào bài viết có sẵn.'));
+      syncSeedActionBar();
+      return;
+    }
+    if (postsLoadError) {
+      pagePostsList.append(el('div', 'mkt-banner mkt-banner--warn', postsLoadError));
+      syncSeedActionBar();
+      return;
+    }
+    if (!postsLoadedForPage) {
+      pagePostsList.append(el('p', 'mkt-muted', 'Chọn Fanpage rồi bấm "Tải bài viết của Page" để lọc và tích chọn 1 bài viết cần rải bình luận.'));
+      syncSeedActionBar();
+      return;
+    }
+    const qText = seedSearchInp.value.trim().toLowerCase();
+    const filtered = fetchedPagePosts.filter((p) => !qText || (p.message || '').toLowerCase().includes(qText) || p.id.toLowerCase().includes(qText));
+    if (!filtered.length) {
+      pagePostsList.append(el('p', 'mkt-muted', qText ? 'Không có bài viết nào khớp từ khóa lọc.' : 'Fanpage này chưa có bài viết công khai nào.'));
+      syncSeedActionBar();
+      return;
+    }
+    for (const post of filtered) {
+      const isSelected = selectedSeedPost?.id === post.id;
+      const item = el('label', `mkt-page-post mkt-page-post--pick${isSelected ? ' is-sel' : ''}`);
+      const radio = el('input', 'mkt-page-radio');
+      radio.type = 'radio';
+      radio.name = 'mkt-seed-post';
+      radio.checked = isSelected;
+      radio.addEventListener('change', () => {
+        selectedSeedPost = post;
+        renderPagePostsList();
+      });
+
+      const main = el('div', 'mkt-page-post-main');
+      if (post.pictureUrl) {
+        const img = el('img', 'mkt-page-post-thumb');
+        img.src = post.pictureUrl;
+        img.alt = 'Ảnh bài viết';
+        main.append(img);
+      }
+      const txtCol = el('div', 'mkt-page-post-txt');
+      const snippet = (post.message || '(Bài viết không có chữ)').replace(/\s+/g, ' ').trim();
+      txtCol.append(el('b', null, snippet.length > 140 ? `${snippet.slice(0, 140)}…` : snippet));
+      const metaParts = [];
+      if (post.createdTime) metaParts.push(new Date(post.createdTime).toLocaleString('vi-VN'));
+      metaParts.push(`ID: ${post.id}`);
+      const metaRow = el('div', 'mkt-row');
+      metaRow.append(el('small', 'mkt-muted', metaParts.join(' · ')));
+      if (post.permalinkUrl) {
+        const a = el('a', 'mkt-muted');
+        a.href = post.permalinkUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = 'Xem bài ↗';
+        a.addEventListener('click', (ev) => ev.stopPropagation());
+        metaRow.append(a);
+      }
+      txtCol.append(metaRow);
+      main.append(txtCol);
+
+      item.append(radio, main);
+      pagePostsList.append(item);
+    }
+    syncSeedActionBar();
+  };
+
+  const fetchSelectedPagePosts = async () => {
+    const fpId = seedPageSel.value;
+    if (!fpId) return;
+    loadPostsBtn.disabled = true;
+    postsLoadError = '';
+    selectedSeedPost = null;
+    pagePostsList.replaceChildren(el('p', 'mkt-muted', 'Đang tải danh sách bài viết từ Facebook Page...'));
+    const r = await apiGet(`/api/social/fanpages/posts?fanpageId=${encodeURIComponent(fpId)}&limit=25`);
+    loadPostsBtn.disabled = false;
+    if (r?.ok) {
+      fetchedPagePosts = r.posts || [];
+      postsLoadedForPage = fpId;
+    } else {
+      fetchedPagePosts = [];
+      postsLoadedForPage = fpId;
+      postsLoadError = r?.error || 'Không tải được bài viết của Fanpage.';
+    }
+    setActiveStep(3);
+    renderPagePostsList();
+  };
+
+  loadPostsBtn.addEventListener('click', fetchSelectedPagePosts);
+  seedPageSel.addEventListener('change', () => {
+    fetchedPagePosts = [];
+    postsLoadedForPage = '';
+    postsLoadError = '';
+    selectedSeedPost = null;
+    renderPagePostsList();
+  });
+  seedSearchInp.addEventListener('input', renderPagePostsList);
+  renderSeedHistory();
+  pagePostsBox.append(pagePostsHead, pageSeedControls, pagePostsList, seedActionBar, seedHistoryBox);
+
   renderCrossChips();
   fCmtLink.inp.addEventListener('input', updateLivePreview);
   const antiSpamNote = el('div', 'mkt-banner mkt-ic-inline');
-  antiSpamNote.append(withIcon('shield', 'Chế độ chống spam Facebook: Khi đăng lên FB Page, bình luận sẽ chạy ngầm từng món cách nhau ~12–20 giây (nghỉ ~1 phút sau mỗi 10 bình luận) và tự động tạm dừng nếu FB cảnh báo giới hạn.'));
-  xProdWrap.append(antiSpamNote, fCmtLink.wrap, xHeadRow, xSelectedChips, xCmtPrevBox);
+  antiSpamNote.append(withIcon('shield', 'Chế độ chống spam Facebook: Dù rải cho bài mới hay bài có sẵn trên Page, bình luận đều chạy ngầm từng món cách nhau ~12–20 giây (nghỉ ~1 phút sau mỗi 10 bình luận) và tự động tạm dừng nếu FB cảnh báo giới hạn.'));
+  xProdWrap.append(antiSpamNote, fCmtLink.wrap, xHeadRow, xSelectedChips, pagePostsBox, xCmtPrevBox);
 
   cmtSwitch.addEventListener('change', () => {
     userToggledComments = true;
     seedComments = cmtSwitch.checked;
-    xProdWrap.hidden = !seedComments;
+    syncStyleMode();
     setActiveStep(3);
     updateLivePreview();
   });
   c3.append(xProdWrap);
+  syncStyleMode();
   form.append(c3);
 
   // Step 4: Schedule Timing, Fanpage & Submit
@@ -2193,7 +2522,6 @@ function renderSocialScheduleWizard({
     seedComments = hasCmts;
     userToggledComments = true;
     cmtSwitch.checked = seedComments;
-    xProdWrap.hidden = !seedComments;
 
     if (p.fanpageId && validPages.some((fp) => fp.id === p.fanpageId)) {
       selectedPageIds.clear();
@@ -2210,8 +2538,9 @@ function renderSocialScheduleWizard({
 
     updateCounter();
     syncRunNowLock();
+    syncStyleMode();
     updateLivePreview();
-    setActiveStep(2);
+    setActiveStep(curPostStyle === 'text' ? 3 : 2);
     c2.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setTimeout(() => fPrompt.inp.focus(), 250);
     toast('Đã đưa bài viết lên trên — bạn có thể sửa lại rồi bấm "Chạy ngay bây giờ"!');

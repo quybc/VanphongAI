@@ -4,6 +4,13 @@ export default function MarketingDrawer() {
     <aside className="drawer drawer--wide mkt-drawer" id="dr-mkt" hidden aria-label="Phòng ban AI">
       <div className="mkt-shell">
         <nav className="mkt-rail" aria-label="Điều hướng phòng ban AI">
+          <div className="mkt-rail-brand">
+            <span className="mkt-rail-mark">AI</span>
+            <div className="mkt-rail-brand-txt">
+              <b>My Office</b>
+              <small>Quản lý phòng ban</small>
+            </div>
+          </div>
           <div className="mkt-rail-group" id="mkt-divs" role="tablist" aria-label="Danh sách phòng ban"></div>
           <div className="mkt-rail-sep" aria-hidden="true"></div>
           <div className="mkt-rail-group mkt-rail-scroll" id="mkt-tabs" role="tablist" aria-label="Mục quản lý theo phòng ban"></div>

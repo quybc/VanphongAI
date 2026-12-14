@@ -427,3 +427,28 @@ export function retryBackoffMs(retryCount = 0) {
   const table = [2 * 60_000, 10 * 60_000, 30 * 60_000];
   return table[Math.min(retryCount, table.length - 1)];
 }
+
+/** Fetches recent published posts from a connected Facebook Page for targeted comment seeding. */
+export async function fetchFacebookPagePosts({ fanpage, limit = 25 } = {}) {
+  if (!fanpage?.page_id || !fanpage?.access_token) {
+    const err = new Error('Fanpage chưa có Page ID hoặc Access Token Facebook.');
+    err.permanent = true;
+    throw err;
+  }
+  const base = graphBase(fanpage);
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || 25));
+  const params = new URLSearchParams({
+    fields: 'id,message,story,created_time,permalink_url,full_picture',
+    limit: String(safeLimit),
+    access_token: fanpage.access_token,
+  });
+  const data = await fetchJson(`${base}/${encodeURIComponent(fanpage.page_id)}/published_posts?${params.toString()}`);
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  return rows.map((p) => ({
+    id: String(p.id || ''),
+    message: String(p.message || p.story || '').trim(),
+    createdTime: p.created_time || '',
+    permalinkUrl: String(p.permalink_url || ''),
+    pictureUrl: String(p.full_picture || ''),
+  })).filter((p) => p.id);
+}

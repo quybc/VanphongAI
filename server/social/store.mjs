@@ -320,6 +320,43 @@ export function createSocialStore(dataDir) {
     return out;
   }
 
+  function listCommentSeedRuns(limit = 20) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
+    const rows = db.prepare(`
+      SELECT post_id,
+        MAX(fanpage_id) AS fanpage_id,
+        MAX(external_post_id) AS external_post_id,
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
+        MIN(CASE WHEN status = 'pending' THEN next_run_at ELSE NULL END) AS next_run_at,
+        MAX(CASE WHEN status IN ('paused', 'failed') AND last_error != '' THEN last_error ELSE '' END) AS last_error,
+        MIN(created_at) AS created_at,
+        MAX(updated_at) AS updated_at
+      FROM comment_jobs
+      WHERE post_id LIKE 'fb-seed:%'
+      GROUP BY post_id
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(safeLimit);
+    return rows.map((r) => ({
+      postId: r.post_id,
+      fanpageId: String(r.fanpage_id || ''),
+      externalPostId: String(r.external_post_id || ''),
+      total: Number(r.total) || 0,
+      sent: Number(r.sent) || 0,
+      pending: Number(r.pending) || 0,
+      failed: Number(r.failed) || 0,
+      paused: Number(r.paused) || 0,
+      nextRunAt: Number(r.next_run_at) || 0,
+      lastError: String(r.last_error || ''),
+      createdAt: Number(r.created_at) || 0,
+      updatedAt: Number(r.updated_at) || 0,
+    }));
+  }
+
   function pubPost(row, progressMap = null) {
     if (!row) return null;
     const progress = progressMap ? (progressMap.get(row.id) || null) : (getCommentProgressMap([row.id]).get(row.id) || null);
@@ -534,6 +571,43 @@ export function createSocialStore(dataDir) {
     return out;
   }
 
+  function listCommentSeedRuns(limit = 20) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
+    const rows = db.prepare(`
+      SELECT post_id,
+        MAX(fanpage_id) AS fanpage_id,
+        MAX(external_post_id) AS external_post_id,
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
+        MIN(CASE WHEN status = 'pending' THEN next_run_at ELSE NULL END) AS next_run_at,
+        MAX(CASE WHEN status IN ('paused', 'failed') AND last_error != '' THEN last_error ELSE '' END) AS last_error,
+        MIN(created_at) AS created_at,
+        MAX(updated_at) AS updated_at
+      FROM comment_jobs
+      WHERE post_id LIKE 'fb-seed:%'
+      GROUP BY post_id
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(safeLimit);
+    return rows.map((r) => ({
+      postId: r.post_id,
+      fanpageId: String(r.fanpage_id || ''),
+      externalPostId: String(r.external_post_id || ''),
+      total: Number(r.total) || 0,
+      sent: Number(r.sent) || 0,
+      pending: Number(r.pending) || 0,
+      failed: Number(r.failed) || 0,
+      paused: Number(r.paused) || 0,
+      nextRunAt: Number(r.next_run_at) || 0,
+      lastError: String(r.last_error || ''),
+      createdAt: Number(r.created_at) || 0,
+      updatedAt: Number(r.updated_at) || 0,
+    }));
+  }
+
   function upsertPosts(campaignId, posts = []) {
     const now = Date.now();
     const stmt = db.prepare(`
@@ -665,6 +739,43 @@ export function createSocialStore(dataDir) {
       out.push(getPost(id));
     }
     return out;
+  }
+
+  function listCommentSeedRuns(limit = 20) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
+    const rows = db.prepare(`
+      SELECT post_id,
+        MAX(fanpage_id) AS fanpage_id,
+        MAX(external_post_id) AS external_post_id,
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) AS paused,
+        MIN(CASE WHEN status = 'pending' THEN next_run_at ELSE NULL END) AS next_run_at,
+        MAX(CASE WHEN status IN ('paused', 'failed') AND last_error != '' THEN last_error ELSE '' END) AS last_error,
+        MIN(created_at) AS created_at,
+        MAX(updated_at) AS updated_at
+      FROM comment_jobs
+      WHERE post_id LIKE 'fb-seed:%'
+      GROUP BY post_id
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(safeLimit);
+    return rows.map((r) => ({
+      postId: r.post_id,
+      fanpageId: String(r.fanpage_id || ''),
+      externalPostId: String(r.external_post_id || ''),
+      total: Number(r.total) || 0,
+      sent: Number(r.sent) || 0,
+      pending: Number(r.pending) || 0,
+      failed: Number(r.failed) || 0,
+      paused: Number(r.paused) || 0,
+      nextRunAt: Number(r.next_run_at) || 0,
+      lastError: String(r.last_error || ''),
+      createdAt: Number(r.created_at) || 0,
+      updatedAt: Number(r.updated_at) || 0,
+    }));
   }
 
   function rejectPost(id, reason = '', actor = 'director') {
@@ -1277,6 +1388,7 @@ export function createSocialStore(dataDir) {
     resumeCommentJobs,
     getNextPendingCommentAt,
     getCommentProgressMap,
+    listCommentSeedRuns,
     saveMetrics,
     getMetricsSummary,
     logActivity,

@@ -3558,6 +3558,11 @@ const server = http.createServer((req, res) => {
         json(res, out.ok ? 200 : 400, out);
         return;
       }
+      if (url.pathname === '/api/social/fanpages/posts/seed-comments') {
+        const out = await marketing.seedCommentsOnPagePost(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
       if (url.pathname === '/api/social/queue/tick') {
         const results = await marketing.processPublishQueue();
         json(res, 200, { ok: true, results, social: marketing.getSocialState() });
@@ -3662,6 +3667,14 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/social/state') {
     json(res, 200, { ok: true, ...marketing.getSocialState() });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/social/fanpages/posts') {
+    const fanpageId = url.searchParams.get('fanpageId') || '';
+    const limit = Number(url.searchParams.get('limit') || 25);
+    marketing.listFanpagePosts(fanpageId, { limit })
+      .then((out) => json(res, out.ok ? 200 : 400, out))
+      .catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
     return;
   }
   if (url.pathname === '/api/social/facebook/auth-url') {

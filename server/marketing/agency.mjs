@@ -7,7 +7,7 @@ import { createLlmConfig, generateDeliverable, generatePostVariants as generateL
 import { buildDeptSkillsContext, listMarketingSkills } from './skills.mjs';
 import { createCompanyDataStore } from './company-data.mjs';
 import { createSocialStore, MAX_POST_COMMENTS } from '../social/store.mjs';
-import { dispatchToOfficialApi, fetchOfficialMetrics, publishFacebookComment, retryBackoffMs } from '../social/publisher.mjs';
+import { dispatchToOfficialApi, fetchFacebookPagePosts, fetchOfficialMetrics, publishFacebookComment, retryBackoffMs } from '../social/publisher.mjs';
 import { renderColorCardPng } from '../social/color-card.mjs';
 import { buildSocialPostsFromDeliverables, computeFanpageSlots, extractProductCatalog } from '../social/parser.mjs';
 import { createFacebookOAuthManager, META_REQUIRED_SCOPES, META_SCOPE_DESCRIPTIONS } from '../social/facebook-oauth.mjs';
@@ -1183,7 +1183,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
   /* ---------- Social Media Automation: Fanpages, OAuth Accounts, Pause/Resume, Approval Center, Publisher ---------- */
   function getSocialState() {
     const store = ensureSocialStore();
-    if (!store) return { metaApp: {}, accounts: [], requiredScopes: META_REQUIRED_SCOPES, scopeDocs: META_SCOPE_DESCRIPTIONS, fanpages: [], posts: [], metas: {}, metricsSummary: {}, logs: [] };
+    if (!store) return { metaApp: {}, accounts: [], requiredScopes: META_REQUIRED_SCOPES, scopeDocs: META_SCOPE_DESCRIPTIONS, fanpages: [], posts: [], metas: {}, metricsSummary: {}, logs: [], commentSeedRuns: [] };
     return {
       metaApp: store.pubMetaAppConfig({ rootDir }),
       accounts: store.listSocialAccounts(),
@@ -1194,6 +1194,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       metas: store.listCampaignMetas(),
       metricsSummary: store.getMetricsSummary(),
       logs: store.listLogs({ limit: 150 }),
+      commentSeedRuns: store.listCommentSeedRuns(20),
     };
   }
 
@@ -1393,6 +1394,7 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
             rootDir,
           });
           store.markCommentJobSent(job.id, String(sentRes?.id || ''), Date.now(), minGapMs);
+          shouldBroadcast = true;
           const prog = store.getCommentProgressMap([job.postId]).get(job.postId);
           if (prog && prog.pending === 0 && prog.paused === 0) {
             store.logActivity({
@@ -1480,6 +1482,101 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
       broadcastCampaigns();
     }
     return { ...r, social: getSocialState() };
+  }
+
+  async function listFanpagePosts(fanpageId, { limit = 25 } = {}) {
+    const store = ensureSocialStore();
+    const fanpage = store.getFanpageSecret(fanpageId);
+    if (!fanpage) return { ok: false, error: 'Không tìm thấy Fanpage đã chọn.' };
+    if (fanpage.platform !== 'facebook') {
+      return { ok: false, error: 'Chức năng lấy danh sách bài viết hiện hỗ trợ Fanpage Facebook.' };
+    }
+    try {
+      const posts = await fetchFacebookPagePosts({ fanpage, limit });
+      return { ok: true, fanpageId: fanpage.id, pageName: fanpage.page_name || fanpage.name, posts };
+    } catch (err) {
+      if (err?.authExpired && fanpage.account_id) {
+        const status = err.code === 190 ? 'expired' : 'revoked';
+        store.markAccountStatus(fanpage.account_id, status, err.message);
+      }
+      return { ok: false, error: err?.message || 'Không lấy được danh sách bài viết từ Facebook.' };
+    }
+  }
+
+  async function seedCommentsOnPagePost({
+    fanpageId,
+    externalPostId,
+    postMessage = '',
+    comments = [],
+    productKeys = [],
+    commentLink = '',
+    actor = 'director',
+  } = {}) {
+    const store = ensureSocialStore();
+    const fanpage = store.getFanpageSecret(fanpageId);
+    if (!fanpage || !fanpage.access_token) {
+      return { ok: false, error: 'Fanpage chưa có Access Token Facebook hợp lệ.' };
+    }
+    const cleanExtId = String(externalPostId || '').trim();
+    if (!cleanExtId) return { ok: false, error: 'Thiếu ID bài viết Facebook cần rải bình luận.' };
+
+    let commentItems = Array.isArray(comments)
+      ? comments.map((c) => ({
+        text: String(c?.text || '').trim(),
+        imageUrl: String(c?.rawImageUrl || c?.imageUrl || '').trim(),
+      })).filter((c) => c.text || c.imageUrl)
+      : [];
+
+    if (!commentItems.length && Array.isArray(productKeys) && productKeys.length) {
+      const prodDoc = companyData.list().find((x) => x.id === 'products')?.content || '';
+      const catalog = extractProductCatalog(prodDoc);
+      const wanted = new Set(productKeys.map((k) => String(k || '').trim()).filter(Boolean));
+      const picked = catalog.filter((item) => wanted.has(item.sku || item.name));
+      const cleanLink = String(commentLink || '').trim();
+      commentItems = picked.map((item) => {
+        const priceUnit = [item.price, item.unit].filter(Boolean).join('/');
+        const lines = [
+          `🔥 ${item.name}${priceUnit ? ` — Giá chỉ ${priceUnit}` : ''}`,
+          item.shortDesc || '✅ Hàng sẵn kho, inbox hoặc đặt ngay tại đây:',
+          item.link || cleanLink || '',
+        ].filter(Boolean);
+        return { text: lines.join('\n'), imageUrl: item.imageUrl || '' };
+      });
+    }
+
+    if (!commentItems.length) {
+      return { ok: false, error: 'Chưa có sản phẩm hoặc nội dung bình luận để rải.' };
+    }
+
+    const now = Date.now();
+    const seedPostId = `fb-seed:${cleanExtId}:${now.toString(36)}`;
+    const queued = store.enqueueCommentJobs({
+      postId: seedPostId,
+      fanpageId: fanpage.id,
+      externalPostId: cleanExtId,
+      comments: commentItems,
+      now,
+      pacing: commentPacing || {},
+    });
+
+    const snippet = String(postMessage || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    store.logActivity({
+      postId: seedPostId,
+      fanpageId: fanpage.id,
+      actor,
+      action: 'comments.queued',
+      detail: `Đã xếp hàng rải từ từ ${queued.length} bình luận chống spam (~12–20s/cmt, nghỉ ~1 phút mỗi 10 cmt) vào bài${snippet ? ` "${snippet}"` : ` #${cleanExtId}`}.`,
+      level: 'info',
+    });
+    if (schedulerStarted) scheduleNextCommentTick(1000);
+    broadcastCampaigns();
+    return {
+      ok: true,
+      postId: seedPostId,
+      externalPostId: cleanExtId,
+      queuedCount: queued.length,
+      social: getSocialState(),
+    };
   }
 
   async function processPublishQueue(now = Date.now()) {
@@ -1852,6 +1949,8 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     processCommentQueue,
     pausePostComments,
     resumePostComments,
+    listFanpagePosts,
+    seedCommentsOnPagePost,
     close: () => {
       closed = true;
       schedulerStarted = false;
