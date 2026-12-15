@@ -395,26 +395,72 @@ export async function fetchOfficialMetrics({ post, fanpage }) {
   const base = graphBase(fanpage);
   const pid = encodeURIComponent(post.externalPostId);
   const tok = encodeURIComponent(fanpage.access_token);
-  const detail = await fetchJson(`${base}/${pid}?fields=likes.summary(true),comments.summary(true),shares&access_token=${tok}`);
+  const detail = await fetchJson(`${base}/${pid}?fields=reactions.summary(true),likes.summary(true),comments.summary(true),shares,attachments{target{id},media_type,type}&access_token=${tok}`);
   let impressions = 0;
   let reach = 0;
   let clicks = 0;
-  try {
-    const ins = await fetchJson(`${base}/${pid}/insights?metric=post_impressions,post_impressions_unique,post_clicks&access_token=${tok}`);
-    for (const row of ins?.data || []) {
-      const val = Number(row?.values?.[0]?.value || 0);
-      if (row.name === 'post_impressions') impressions = val;
-      if (row.name === 'post_impressions_unique') reach = val;
-      if (row.name === 'post_clicks') clicks = val;
+  let insightsError = '';
+
+  const applyInsightRow = (row) => {
+    const val = Number(row?.values?.[0]?.value || 0);
+    if ((row.name === 'post_media_view' || row.name === 'post_impressions' || row.name === 'total_video_views' || row.name === 'blue_reels_play_count' || row.name === 'total_video_impressions') && val > impressions) {
+      impressions = val;
     }
-  } catch { /* insights permission may be omitted; keep engagement counters */ }
+    if ((row.name === 'post_impressions_unique' || row.name === 'total_video_impressions_unique') && val > reach) {
+      reach = val;
+    }
+    if (row.name === 'post_clicks' && val > clicks) clicks = val;
+  };
+
+  // Query metrics individually on #100 so one deprecated metric (e.g. post_impressions on Reels) doesn't block valid ones.
+  const metricCandidates = ['post_media_view', 'post_impressions_unique', 'post_impressions', 'post_clicks'];
+  try {
+    const ins = await fetchJson(`${base}/${pid}/insights?metric=${metricCandidates.join(',')}&access_token=${tok}`);
+    for (const row of ins?.data || []) applyInsightRow(row);
+  } catch (batchErr) {
+    let anyOk = false;
+    for (const m of metricCandidates) {
+      try {
+        const one = await fetchJson(`${base}/${pid}/insights?metric=${m}&access_token=${tok}`);
+        for (const row of one?.data || []) applyInsightRow(row);
+        anyOk = true;
+      } catch (e) {
+        if (!insightsError) insightsError = e?.message || batchErr?.message || '';
+      }
+    }
+    if (anyOk) insightsError = '';
+  }
+
+  // Fallback for Video / Reel attachments: pull video views / video_insights if post insights returned 0.
+  const att = detail?.attachments?.data?.[0];
+  const mediaId = att?.target?.id ? String(att.target.id) : '';
+  const isVideo = att?.media_type === 'video' || String(att?.type || '').includes('video') || String(att?.type || '').includes('reel');
+  if (mediaId && isVideo && impressions === 0) {
+    try {
+      const vObj = await fetchJson(`${base}/${encodeURIComponent(mediaId)}?fields=views&access_token=${tok}`);
+      if (Number(vObj?.views || 0) > impressions) impressions = Number(vObj.views);
+    } catch { /* ignore if video object doesn't expose views */ }
+    if (impressions === 0 || reach === 0) {
+      for (const vm of ['blue_reels_play_count', 'total_video_views', 'total_video_impressions', 'total_video_impressions_unique']) {
+        try {
+          const vi = await fetchJson(`${base}/${encodeURIComponent(mediaId)}/video_insights?metric=${vm}&access_token=${tok}`);
+          for (const row of vi?.data || []) applyInsightRow(row);
+        } catch { /* ignore unsupported video insight metric */ }
+      }
+    }
+    if (impressions > 0) insightsError = '';
+  }
+
+  const reactionsCnt = Number(detail?.reactions?.summary?.total_count || 0);
+  const likesCnt = Number(detail?.likes?.summary?.total_count || 0);
 
   return {
     ok: true,
+    insightsError,
     metrics: {
       impressions,
       reach,
-      likes: Number(detail?.likes?.summary?.total_count || 0),
+      likes: Math.max(reactionsCnt, likesCnt),
       comments: Number(detail?.comments?.summary?.total_count || 0),
       shares: Number(detail?.shares?.count || 0),
       clicks,
@@ -451,4 +497,45 @@ export async function fetchFacebookPagePosts({ fanpage, limit = 25 } = {}) {
     permalinkUrl: String(p.permalink_url || ''),
     pictureUrl: String(p.full_picture || ''),
   })).filter((p) => p.id);
+}
+
+/** Publishes a video (from remote URL or local file) with description & credit to a Facebook Page. */
+export async function publishFacebookVideo({ fanpage, videoUrl = '', localFilePath = '', description = '' } = {}) {
+  if (!fanpage?.page_id || !fanpage?.access_token) {
+    const err = new Error('Fanpage chưa có Page ID hoặc Access Token Facebook.');
+    err.permanent = true;
+    throw err;
+  }
+  const base = graphBase(fanpage);
+  const pageId = encodeURIComponent(fanpage.page_id);
+  const desc = String(description || '').trim();
+
+  if (localFilePath) {
+    const buf = await fsp.readFile(localFilePath);
+    const fileName = path.basename(localFilePath) || 'video.mp4';
+    const form = new FormData();
+    form.append('source', new Blob([buf], { type: 'video/mp4' }), fileName);
+    if (desc) form.append('description', desc);
+    form.append('access_token', fanpage.access_token);
+    const res = await fetchJson(`${base}/${pageId}/videos`, { method: 'POST', body: form }, 90_000);
+    return { externalPostId: String(res?.id || '') };
+  }
+
+  const cleanUrl = String(videoUrl || '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    const err = new Error('Cần URL video công khai (https://...) hoặc tải tệp video lên để đăng Facebook.');
+    err.permanent = true;
+    throw err;
+  }
+  const params = new URLSearchParams({
+    file_url: cleanUrl,
+    access_token: fanpage.access_token,
+  });
+  if (desc) params.set('description', desc);
+  const res = await fetchJson(`${base}/${pageId}/videos`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  }, 90_000);
+  return { externalPostId: String(res?.id || '') };
 }

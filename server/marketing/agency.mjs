@@ -7,7 +7,8 @@ import { createLlmConfig, generateDeliverable, generatePostVariants as generateL
 import { buildDeptSkillsContext, listMarketingSkills } from './skills.mjs';
 import { createCompanyDataStore } from './company-data.mjs';
 import { createSocialStore, MAX_POST_COMMENTS } from '../social/store.mjs';
-import { dispatchToOfficialApi, fetchFacebookPagePosts, fetchOfficialMetrics, publishFacebookComment, retryBackoffMs } from '../social/publisher.mjs';
+import { dispatchToOfficialApi, fetchFacebookPagePosts, fetchOfficialMetrics, publishFacebookComment, publishFacebookVideo, retryBackoffMs } from '../social/publisher.mjs';
+import { fetchApifyCompetitorPosts, fetchApifyMetaAdsFallback, fetchMetaAdLibraryPosts } from '../social/competitor-intel.mjs';
 import { renderColorCardPng } from '../social/color-card.mjs';
 import { buildSocialPostsFromDeliverables, computeFanpageSlots, extractProductCatalog } from '../social/parser.mjs';
 import { createFacebookOAuthManager, META_REQUIRED_SCOPES, META_SCOPE_DESCRIPTIONS } from '../social/facebook-oauth.mjs';
@@ -1579,6 +1580,403 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     };
   }
 
+  async function analyzeFanpagePost({
+    fanpageId,
+    externalPostId,
+    message = '',
+    createdTime = '',
+    permalinkUrl = '',
+  } = {}) {
+    const store = ensureSocialStore();
+    const fanpage = store.getFanpageSecret(fanpageId);
+    if (!fanpage || !fanpage.access_token) {
+      return { ok: false, error: 'Fanpage chưa có Access Token Facebook hợp lệ.' };
+    }
+    const cleanExtId = String(externalPostId || '').trim();
+    if (!cleanExtId) return { ok: false, error: 'Thiếu ID bài viết Facebook cần đánh giá.' };
+
+    let metrics = { impressions: 0, reach: 0, likes: 0, comments: 0, shares: 0, clicks: 0 };
+    let metricsError = '';
+    try {
+      const mRes = await fetchOfficialMetrics({ post: { externalPostId: cleanExtId }, fanpage });
+      if (mRes?.metrics) metrics = mRes.metrics;
+      if (mRes?.insightsError) metricsError = mRes.insightsError;
+    } catch (err) {
+      if (err?.authExpired && fanpage.account_id) {
+        const status = err.code === 190 ? 'expired' : 'revoked';
+        store.markAccountStatus(fanpage.account_id, status, err.message);
+      }
+      metricsError = err?.message || 'Không kéo được chỉ số từ Facebook API.';
+    }
+
+    const totalEngage = (metrics.likes || 0) + (metrics.comments || 0) + (metrics.shares || 0);
+    const engRate = metrics.reach > 0 ? ((totalEngage / metrics.reach) * 100).toFixed(2) : '0.00';
+    const cleanMsg = String(message || '').trim() || '(Bài viết không có nội dung chữ — chỉ có ảnh/video)';
+    const analyticsCtx = buildDeptSkillsContext({ rootDir, deptId: 'analytics', query: cleanMsg, maxChars: 6000 });
+    const seoCtx = buildDeptSkillsContext({ rootDir, deptId: 'product', query: cleanMsg, maxChars: 8000 });
+    const skillsBlock = [analyticsCtx.promptBlock, seoCtx.promptBlock].filter(Boolean).join('\n\n');
+    const systemPrompt = [
+      'Bạn là Chuyên gia Phân tích Hiệu quả Nội dung, SEO & Tăng trưởng Fanpage Facebook (thuộc Phòng Tự Đăng Bài AI).',
+      'Hãy đánh giá bài viết dựa trên NỘI DUNG thực tế, CHỈ SỐ tương tác thực tế từ Facebook API, và bộ kỹ năng SEO / Copywriting / Analytics dưới đây.',
+      'Trả lời bằng tiếng Việt ngắn gọn, thực chiến, định dạng Markdown rõ ràng gồm 3 phần:',
+      '1. **Đánh giá hiệu quả & Chuẩn SEO** (nhận xét điểm mạnh, điểm yếu của hook, từ khóa/hashtag SEO, nội dung, CTA và tỷ lệ tương tác).',
+      '2. **Phương án cải thiện cụ thể (3–5 ý)** (chỉ rõ cần sửa gì ở câu mở đầu, từ khóa tìm kiếm tự nhiên, bố cục, kêu gọi hành động, hoặc cách rải bình luận/khung giờ).',
+      '3. **Gợi ý 2 mẫu caption viết lại chuẩn SEO & tối ưu tương tác** để người dùng có thể copy dùng ngay.',
+      skillsBlock ? `\n---\n## Kỹ năng Marketing & SEO áp dụng\n${skillsBlock}` : '',
+    ].filter(Boolean).join('\n');
+    const userPrompt = [
+      `Fanpage: ${fanpage.page_name || fanpage.name}`,
+      `ID bài viết: ${cleanExtId}`,
+      createdTime ? `Ngày đăng: ${new Date(createdTime).toLocaleString('vi-VN')}` : '',
+      permalinkUrl ? `Link: ${permalinkUrl}` : '',
+      '',
+      'CHỈ SỐ THỰC TẾ TỪ FACEBOOK:',
+      `- Hiển thị (Impressions): ${metrics.impressions}`,
+      `- Tiếp cận (Reach): ${metrics.reach}`,
+      `- Lượt thích (Likes): ${metrics.likes}`,
+      `- Bình luận (Comments): ${metrics.comments}`,
+      `- Chia sẻ (Shares): ${metrics.shares}`,
+      `- Lượt click (Clicks): ${metrics.clicks}`,
+      `- Tỷ lệ tương tác / Reach: ${engRate}%`,
+      metricsError ? `- Lưu ý API chỉ số: ${metricsError}` : '',
+      '',
+      'NỘI DUNG BÀI VIẾT:',
+      cleanMsg.slice(0, 3000),
+    ].filter(Boolean).join('\n');
+
+    let analysis = '';
+    let aiError = '';
+    let provider = '';
+    let model = '';
+    try {
+      const llmRes = await generateDeliverable({
+        config: llmConfig,
+        dept: { id: 'analytics', name: 'Analytics AI', shortName: 'Analytics' },
+        systemPrompt,
+        userPrompt,
+        brief: { title: 'Đánh giá hiệu quả bài viết Fanpage' },
+      });
+      analysis = String(llmRes?.text || '').trim();
+      provider = llmRes?.provider || '';
+      model = llmRes?.model || '';
+    } catch (err) {
+      aiError = err?.message || 'Chưa cấu hình API AI hoặc AI không phản hồi.';
+    }
+
+    return {
+      ok: true,
+      fanpageId: fanpage.id,
+      pageName: fanpage.page_name || fanpage.name,
+      externalPostId: cleanExtId,
+      metrics,
+      engagementRate: Number(engRate),
+      metricsError,
+      analysis,
+      aiError,
+      provider,
+      model,
+    };
+  }
+
+  /* ---------- Competitor Intelligence (Apify + Meta Ad Library) & Safe Video Reup ---------- */
+  function getCompetitorState() {
+    const store = ensureSocialStore();
+    if (!store) return { config: { apifyConfigured: false, apifyMasked: '' }, posts: [], topReport: '', drafts: [] };
+    return {
+      config: store.pubCompetitorConfig(),
+      posts: store.listCompetitorPosts(40),
+      drafts: store.listReupDrafts(30),
+    };
+  }
+
+  function saveCompetitorConfig({ apifyToken = '' } = {}) {
+    const store = ensureSocialStore();
+    const config = store.saveCompetitorToken(apifyToken);
+    return { ok: true, config };
+  }
+
+  async function scanCompetitorPosts({
+    query = '',
+    pageUrls = '',
+    useApify = true,
+    useMetaAds = true,
+    apifyMode = 'pages',
+    country = 'VN',
+    maxItems = 50,
+    newerThanDays = 30,
+    minScore = 0,
+  } = {}) {
+    const store = ensureSocialStore();
+    let collected = [];
+    const errors = [];
+    const days = Number(newerThanDays) || 0;
+    const minEng = Math.max(0, Number(minScore) || 0);
+
+    if (useApify) {
+      const apifyTok = store.getCompetitorTokenSecret();
+      const targets = apifyMode === 'search' ? query : (pageUrls || query);
+      if (!apifyTok) {
+        errors.push('Apify: Chưa nhập Apify API Token.');
+      } else if (!String(targets || '').trim()) {
+        errors.push('Apify: Hãy nhập link Fanpage đối thủ hoặc từ khóa.');
+      } else {
+        try {
+          const rows = await fetchApifyCompetitorPosts({ token: apifyTok, mode: apifyMode, targets, maxItems, newerThanDays: days });
+          collected.push(...rows);
+        } catch (err) {
+          errors.push(`Apify: ${err?.message || 'Lỗi kết nối Apify'}`);
+        }
+      }
+    }
+
+    if (useMetaAds) {
+      const cleanQ = String(query || '').trim();
+      const fbAcc = store.listSocialAccounts().find((a) => a.provider === 'facebook' && a.status === 'connected');
+      const accSecret = fbAcc ? store.getSocialAccountSecret(fbAcc.id) : null;
+      const fpToken = store.listFanpages().find((f) => f.platform === 'facebook' && f.enabled)
+        ? store.getFanpageSecret(store.listFanpages().find((f) => f.platform === 'facebook' && f.enabled).id)?.access_token
+        : '';
+      const metaTok = accSecret?.user_access_token || fpToken || '';
+      if (!cleanQ) {
+        if (!useApify) errors.push('Meta Ad Library: Hãy nhập từ khóa chủ đề để tìm quảng cáo.');
+      } else {
+        let metaDone = false;
+        if (metaTok) {
+          try {
+            const rows = await fetchMetaAdLibraryPosts({ accessToken: metaTok, query: cleanQ, country, limit: maxItems });
+            collected.push(...rows);
+            metaDone = true;
+          } catch (err) {
+            const apifyTok = store.getCompetitorTokenSecret();
+            let fallbackErr = '';
+            if (apifyTok) {
+              try {
+                const fbRows = await fetchApifyMetaAdsFallback({ token: apifyTok, query: cleanQ, country, limit: maxItems });
+                if (fbRows.length) { collected.push(...fbRows); metaDone = true; }
+              } catch (fbErr) {
+                fallbackErr = fbErr?.message || '';
+              }
+            }
+            if (!metaDone) {
+              errors.push(fallbackErr ? `Meta Ad Library (Apify): ${fallbackErr}` : `Meta Ad Library: ${err?.message || 'App chưa được cấp quyền Ad Library API.'}`);
+            }
+          }
+        } else {
+          const apifyTok = store.getCompetitorTokenSecret();
+          if (apifyTok) {
+            try {
+              const fbRows = await fetchApifyMetaAdsFallback({ token: apifyTok, query: cleanQ, country, limit: maxItems });
+              collected.push(...fbRows);
+              metaDone = true;
+            } catch (err) {
+              errors.push(`Meta Ad Library (Apify): ${err?.message || 'Lỗi quét Thư viện quảng cáo'}`);
+            }
+          }
+          if (!metaDone && !errors.length) errors.push('Meta Ad Library: Chưa kết nối Facebook ở tab Kênh đăng.');
+        }
+      }
+    }
+
+    if (days > 0 && collected.length) {
+      const cutoff = Date.now() - days * 86_400_000;
+      const fresh = collected.filter((p) => !p.createdAt || p.createdAt >= cutoff);
+      if (fresh.length) collected = fresh;
+    }
+    if (minEng > 0 && collected.length) {
+      const hot = collected.filter((p) => p.score >= minEng);
+      if (hot.length) collected = hot;
+      else errors.push(`Không có bài nào đạt mức ≥ ${minEng} điểm tương tác trong kết quả vừa quét — đang hiển thị các bài cao nhất tìm được.`);
+    }
+    // Sort highest engagement first (likes + 3*comments + 5*shares), newest as tie-breaker
+    collected.sort((a, b) => (b.score - a.score) || (b.createdAt - a.createdAt));
+
+    if (collected.length) {
+      store.clearCompetitorPosts();
+      store.saveCompetitorPosts(collected);
+    }
+
+    const top10 = store.listCompetitorPosts(10);
+    let topReport = '';
+    let aiError = '';
+    if (top10.length) {
+      const seoCtx = buildDeptSkillsContext({ rootDir, deptId: 'product', query: String(query || ''), maxChars: 5000 });
+      const resCtx = buildDeptSkillsContext({ rootDir, deptId: 'research', query: String(query || ''), maxChars: 4000 });
+      const systemPrompt = [
+        'Bạn là Chuyên gia Phân tích Đối thủ & Tối ưu Chuyển đổi (Phòng Phân tích Đối thủ).',
+        'Dựa trên danh sách các bài viết/quảng cáo thu thập từ Apify và Meta Ad Library, hãy chọn & xếp hạng Top bài nổi bật nhất (tối đa 10 bài) có khả năng chuyển đổi / viral tốt nhất.',
+        'Trả lời bằng tiếng Việt ngắn gọn, rõ ràng theo Markdown:',
+        '1. **Tổng quan xu hướng chủ đề** (khách hàng đang quan tâm điều gì, format nào thắng).',
+        '2. **Phân tích Top bài chuyển đổi tốt nhất** (chỉ rõ Hook mở đầu, góc đánh tâm lý, CTA giữ chân).',
+        '3. **Đề xuất kịch bản/caption chuẩn SEO để triển khai ngay** cho Fanpage của mình.',
+        resCtx.promptBlock || '',
+        seoCtx.promptBlock || '',
+      ].filter(Boolean).join('\n\n');
+      const userPrompt = top10.map((p, i) => (
+        `#${i + 1} [${p.source}] ${p.pageName} | Điểm: ${p.score} | Like: ${p.likes}, Cmt: ${p.comments}, Share: ${p.shares}, AdsDays: ${p.adsDays}\nURL: ${p.postUrl}\nNội dung: ${(p.message || '').slice(0, 400)}`
+      )).join('\n\n');
+      try {
+        const aiRes = await generateDeliverable({
+          config: llmConfig,
+          dept: { id: 'research', name: 'Phân tích Đối thủ', shortName: 'Đối thủ' },
+          systemPrompt,
+          userPrompt,
+          brief: { title: `Top 10 bài đối thủ: ${query || 'Fanpage'}` },
+        });
+        topReport = String(aiRes?.text || '').trim();
+      } catch (err) {
+        aiError = err?.message || 'Chưa cấu hình API AI để tổng hợp Top 10.';
+      }
+    }
+
+    return {
+      ok: collected.length > 0 || !errors.length,
+      count: collected.length,
+      posts: store.listCompetitorPosts(40),
+      top10,
+      topReport,
+      aiError,
+      errors,
+      config: store.pubCompetitorConfig(),
+    };
+  }
+
+  async function saveReupVideoDraft(input = {}) {
+    const store = ensureSocialStore();
+    let localFile = String(input.localFile || '').trim();
+    if (input.videoBase64 && input.fileName) {
+      const m = /^data:(video\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(input.videoBase64));
+      if (!m) return { ok: false, error: 'Định dạng video không hợp lệ (hỗ trợ MP4, MOV, WEBM).' };
+      const buf = Buffer.from(m[2], 'base64');
+      if (buf.length > 50 * 1024 * 1024) return { ok: false, error: 'Video vượt quá giới hạn 50MB.' };
+      const mediaDir = path.join(rootDir, 'company-data', 'reup-videos');
+      await fsp.mkdir(mediaDir, { recursive: true });
+      const safeName = `${Date.now().toString(36)}-${path.basename(String(input.fileName)).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const fullPath = path.join(mediaDir, safeName);
+      await fsp.writeFile(fullPath, buf);
+      localFile = fullPath;
+    }
+    const draft = store.saveReupDraft({ ...input, localFile });
+    return { ok: true, draft, drafts: store.listReupDrafts(30) };
+  }
+
+  async function auditReupVideoDraft(id) {
+    const store = ensureSocialStore();
+    const draft = store.getReupDraft(id);
+    if (!draft) return { ok: false, error: 'Không tìm thấy bản nháp video reup.' };
+    if (!draft.sourceAuthor || !draft.sourceUrl) {
+      const updated = store.saveReupDraft({
+        id: draft.id,
+        auditVerdict: 'block',
+        auditReport: 'CHẶN ĐĂNG: Thiếu thông tin ghi nguồn bắt buộc (Tên tác giả/Page gốc và Link bài viết gốc). Hãy điền đầy đủ trước khi kiểm duyệt.',
+        auditData: { verdict: 'block', missingCredit: true },
+      });
+      return { ok: true, draft: updated, drafts: store.listReupDrafts(30) };
+    }
+
+    const systemPrompt = [
+      'Bạn là Chuyên viên Kiểm duyệt Bản quyền & Chính sách Cộng đồng Facebook (Compliance Gate).',
+      'Hãy kiểm tra bản nháp Reup Video sau đây (đặc biệt lưu ý các video hoàn cảnh khó khăn / nhân văn / chia sẻ lại từ nguồn khác) theo 2 tiêu chí nghiêm ngặt:',
+      '1. **Bản quyền & Ghi nguồn:** Đã ghi rõ tên tác giả/Page gốc và link nguồn chưa? Có nguy cơ dính watermark TikTok/Douyin/CapCut/logo Page khác hoặc reup thô nguyên gốc chưa có giá trị biên tập không? Có nguy cơ nhạc nền bản quyền không?',
+      '2. **Chính sách Facebook:** Nội dung có vi phạm tiêu chuẩn cộng đồng không (bóc lột nỗi đau, hình ảnh thương tích/trẻ em nhạy cảm, kêu gọi quyên góp/chuyển khoản cá nhân trái phép, giật tít sai sự thật, câu tương tác spam)?',
+      'Trả về đúng JSON hợp lệ (không bọc markdown nếu không cần, hoặc JSON thuần) với cấu trúc:',
+      '{"verdict":"pass|warn|block","copyrightRisk":"low|medium|high","policyRisk":"low|medium|high","issues":["..."],"fixes":["..."],"safeCaption":"caption đã chỉnh sửa an toàn kèm dòng Nguồn rõ ràng"}',
+    ].join('\n');
+
+    const userPrompt = [
+      `Tiêu đề: ${draft.title}`,
+      `Nguồn tác giả/Page gốc: ${draft.sourceAuthor}`,
+      `Link nguồn gốc: ${draft.sourceUrl}`,
+      `Video: ${draft.localFile ? `Tệp cục bộ (${path.basename(draft.localFile)})` : (draft.videoUrl || 'Chưa đính kèm')}`,
+      `Caption dự kiến:\n${draft.caption || '(Trống)'}`,
+    ].join('\n');
+
+    let verdict = 'warn';
+    let auditData = { verdict: 'warn', issues: [], fixes: [], safeCaption: '' };
+    let auditReport = '';
+    try {
+      const res = await generateDeliverable({
+        config: llmConfig,
+        dept: { id: 'auto_qc', name: 'Kiểm duyệt An toàn FB', shortName: 'QC' },
+        systemPrompt,
+        userPrompt,
+        brief: { title: 'Kiểm duyệt Reup Video' },
+      });
+      const raw = String(res?.text || '').trim();
+      const jsonMatch = /\{[\s\S]*\}/.exec(raw);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (['pass', 'warn', 'block'].includes(parsed?.verdict)) verdict = parsed.verdict;
+        auditData = { ...auditData, ...parsed, verdict };
+      }
+      const lines = [
+        `Kết luận: ${verdict === 'pass' ? 'AN TOÀN ĐỂ ĐĂNG' : verdict === 'block' ? 'NGUY CƠ CAO — CHẶN ĐĂNG' : 'CẦN LƯU Ý / CHỈNH SỬA'}`,
+        ...(Array.isArray(auditData.issues) && auditData.issues.length ? ['', 'Vấn đề phát hiện:', ...auditData.issues.map((x) => `- ${x}`)] : []),
+        ...(Array.isArray(auditData.fixes) && auditData.fixes.length ? ['', 'Cách khắc phục đề xuất:', ...auditData.fixes.map((x) => `- ${x}`)] : []),
+      ];
+      auditReport = lines.join('\n');
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Không gọi được AI kiểm duyệt.' };
+    }
+
+    const updated = store.saveReupDraft({
+      id: draft.id,
+      auditVerdict: verdict,
+      auditReport,
+      auditData,
+    });
+    return { ok: true, draft: updated, drafts: store.listReupDrafts(30) };
+  }
+
+  async function publishReupVideoDraft({ id, fanpageId, actor = 'director' } = {}) {
+    const store = ensureSocialStore();
+    const draft = store.getReupDraft(id);
+    if (!draft) return { ok: false, error: 'Không tìm thấy bản nháp video reup.' };
+    if (!draft.sourceAuthor || !draft.sourceUrl) {
+      return { ok: false, error: 'Thiếu ghi nguồn (Tên tác giả/Page gốc và Link gốc) — không được phép đăng.' };
+    }
+    if (draft.auditVerdict === 'pending' || draft.auditVerdict === 'block') {
+      return { ok: false, error: draft.auditVerdict === 'block' ? 'Bài viết bị AI cảnh báo vi phạm mức cao — không thể đăng.' : 'Hãy bấm "AI Kiểm tra Bản quyền & Chính sách FB" trước khi đăng.' };
+    }
+    const fanpage = store.getFanpageSecret(fanpageId || draft.fanpageId);
+    if (!fanpage || !fanpage.access_token) {
+      return { ok: false, error: 'Hãy chọn Fanpage Facebook đã kết nối hợp lệ.' };
+    }
+    const creditLine = `📌 Nguồn: ${draft.sourceAuthor} (${draft.sourceUrl})`;
+    const baseCap = String(draft.caption || '').trim();
+    const fullDesc = baseCap.includes(draft.sourceUrl) ? baseCap : [baseCap, '', creditLine].filter(Boolean).join('\n');
+
+    try {
+      const pubRes = await publishFacebookVideo({
+        fanpage,
+        videoUrl: draft.videoUrl,
+        localFilePath: draft.localFile,
+        description: fullDesc,
+      });
+      const updated = store.saveReupDraft({
+        id: draft.id,
+        status: 'published',
+        fanpageId: fanpage.id,
+        externalPostId: pubRes.externalPostId,
+      });
+      store.logActivity({
+        fanpageId: fanpage.id,
+        actor,
+        action: 'post.published',
+        detail: `Đã đăng Video Reup có ghi nguồn (${draft.sourceAuthor}) lên ${fanpage.name}.`,
+        level: 'success',
+      });
+      return { ok: true, draft: updated, drafts: store.listReupDrafts(30) };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Không đăng được video lên Facebook.' };
+    }
+  }
+
+  function deleteReupVideoDraft(id) {
+    const store = ensureSocialStore();
+    store.deleteReupDraft(id);
+    return { ok: true, drafts: store.listReupDrafts(30) };
+  }
+
   async function processPublishQueue(now = Date.now()) {
     const store = ensureSocialStore();
     const due = store.listDueForPublish(now);
@@ -1951,6 +2349,14 @@ export function createMarketingAgency({ rootDir, dataDir, sessions, newSession, 
     resumePostComments,
     listFanpagePosts,
     seedCommentsOnPagePost,
+    analyzeFanpagePost,
+    getCompetitorState,
+    saveCompetitorConfig,
+    scanCompetitorPosts,
+    saveReupVideoDraft,
+    auditReupVideoDraft,
+    publishReupVideoDraft,
+    deleteReupVideoDraft,
     close: () => {
       closed = true;
       schedulerStarted = false;

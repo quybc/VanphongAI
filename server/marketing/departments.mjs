@@ -21,6 +21,15 @@ export const DIVISIONS = [
     desc: '07. Social Media Automation · Trưởng phòng + 6 AI chuyên trách tự động hóa quy trình đăng bài',
     stages: [['auto_lead'], ['auto_research'], ['auto_content', 'auto_design'], ['auto_qc'], ['auto_scheduler'], ['auto_analytics']],
   },
+  {
+    id: 'competitor-intel',
+    name: 'Phòng Phân tích Đối thủ',
+    shortName: 'Phân tích Đối thủ',
+    icon: '🔍',
+    leadId: 'research',
+    desc: 'Quét bài viết hot từ Apify & Meta Ad Library, xếp hạng Top 10 chuyển đổi và kiểm duyệt Reup Video an toàn',
+    stages: [['research'], ['product'], ['auto_qc']],
+  },
 ];
 
 export const DIVISION_BY_ID = new Map(DIVISIONS.map((d) => [d.id, d]));

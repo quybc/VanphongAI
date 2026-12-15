@@ -1411,27 +1411,163 @@ function loginPage(res, code, msg = '', locked = false) {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }).end(`<!doctype html>
 <html lang="${prefs.lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Đăng nhập · Văn phòng AI</title>
-<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0b1020;color:#f1f5f9;font:15px/1.5 system-ui,-apple-system,sans-serif;padding:16px}
-.card{width:100%;max-width:390px;background:#131b31;border:1px solid rgba(148,163,184,.24);border-radius:18px;padding:28px 24px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
-.ico{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:grid;place-items:center;font-weight:800;font-size:1.1rem;margin-bottom:12px}
-h1{font-size:1.2rem;margin:0 0 4px}p.sub{margin:0 0 18px;color:#94a3b8;font-size:.86rem}
-label.lbl{display:block;font-size:.8rem;font-weight:600;color:#cbd5e1;margin:12px 0 5px}
-input[type=text],input[type=password]{width:100%;padding:11px 13px;border-radius:10px;border:1px solid rgba(148,163,184,.3);background:#0b1020;color:#f8fafc;font:inherit;outline:none}
-input[type=text]:focus,input[type=password]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.25)}
-.keep{display:flex;gap:8px;align-items:center;margin:14px 0 0;cursor:pointer;font-size:.86rem;color:#cbd5e1}.keep input{width:17px;height:17px;accent-color:#6366f1}
-button{margin-top:16px;width:100%;height:44px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#7c3aed);color:#fff;font:600 .95rem system-ui;cursor:pointer}
-button:disabled{opacity:.5;cursor:default}.err{color:#fca5a5;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.35);padding:9px 11px;border-radius:9px;margin:12px 0 0;font-size:.84rem}</style></head>
-<body><form class="card" method="post" action="/login" autocomplete="on">
-<div class="ico">AI</div><h1>Đăng nhập Văn phòng AI</h1>
-<p class="sub">Sử dụng tài khoản do Quản trị viên cấp để truy cập hệ thống.</p>
-<label class="lbl" for="u">Tên đăng nhập</label>
-<input id="u" name="username" type="text" autocomplete="username" required autofocus ${locked ? 'disabled' : ''}>
-<label class="lbl" for="p">Mật khẩu</label>
-<input id="p" name="password" type="password" autocomplete="current-password" required ${locked ? 'disabled' : ''}>
-<label class="keep"><input type="checkbox" name="keep" value="1" checked ${locked ? 'disabled' : ''}><span>Ghi nhớ đăng nhập 30 ngày</span></label>
-<button type="submit" ${locked ? 'disabled' : ''}>Đăng nhập</button>
-${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ''}
-</form></body></html>`);
+<style>
+  *{box-sizing:border-box}
+  :root{--ink:#ffffff;--muted:rgba(255,255,255,.82);--glass:rgba(255,255,255,.13);--glass-line:rgba(255,255,255,.32);--gold-1:#fbbf24;--gold-2:#f59e0b;--gold-ink:#1e1b4b}
+  body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:linear-gradient(125deg,#ff1b7e 0%,#9333ea 45%,#2563eb 100%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px;overflow:hidden;position:relative;perspective:1100px}
+
+  /* Striped geometric circles & fluid 3D blobs */
+  .scene{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+  .stripes{position:absolute;border-radius:50%;background:repeating-linear-gradient(0deg,rgba(255,255,255,.16) 0 4px,transparent 4px 11px);opacity:.65}
+  .stripes-1{width:170px;height:170px;top:12%;left:14%}
+  .stripes-2{width:150px;height:150px;top:14%;right:14%}
+  .stripes-3{width:140px;height:140px;bottom:8%;right:22%;opacity:.45}
+
+  .blob{position:absolute;filter:drop-shadow(0 24px 48px rgba(15,23,42,.38));animation:floatSlow 12s ease-in-out infinite alternate}
+  .blob-1{width:460px;height:460px;top:50%;left:50%;transform:translate(-66%,-54%)}
+  .blob-2{width:420px;height:420px;top:50%;left:50%;transform:translate(-18%,-36%);animation-delay:-5s}
+
+  /* 3D Glossy Spheres */
+  .sphere{position:absolute;border-radius:50%;background:radial-gradient(circle at 30% 28%,#7dd3fc 0%,#3b82f6 38%,#4338ca 72%,#1e1b4b 100%);box-shadow:0 22px 44px rgba(15,23,42,.42),inset -8px -12px 24px rgba(15,23,42,.45),inset 6px 6px 16px rgba(255,255,255,.45);animation:bob 7s ease-in-out infinite alternate}
+  .sphere--pink{background:radial-gradient(circle at 30% 28%,#f9a8d4 0%,#ec4899 38%,#6d28d9 74%,#1e1b4b 100%)}
+  .s1{width:92px;height:92px;top:18%;left:34%;animation-duration:6.5s}
+  .s2{width:48px;height:48px;top:12%;left:48%;animation-duration:5.5s;animation-delay:-2s}
+  .s3{width:76px;height:76px;top:24%;right:31%;animation-duration:7.5s;animation-delay:-1s}
+  .s4{width:136px;height:136px;top:46%;right:21%;animation-duration:8.5s;animation-delay:-3s}
+  .s5{width:64px;height:64px;bottom:34%;left:23%;animation-duration:6s;animation-delay:-4s}
+  .s6{width:54px;height:54px;bottom:14%;right:38%;animation-duration:7s;animation-delay:-2.5s}
+  .s7{width:34px;height:34px;bottom:18%;left:36%;animation-duration:5s;animation-delay:-1.5s}
+
+  @keyframes bob{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(0,-16px,0)}}
+  @keyframes floatSlow{0%{transform:translate(-50%,-50%) scale(1) rotate(0deg)}100%{transform:translate(-48%,-52%) scale(1.05) rotate(6deg)}}
+  @keyframes cardIn{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
+
+  .wrap{position:relative;z-index:2;width:100%;max-width:440px;animation:cardIn .45s cubic-bezier(.2,.8,.2,1)}
+  .card{width:100%;background:var(--glass);backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);border:1px solid var(--glass-line);border-radius:26px;padding:34px 32px 28px;box-shadow:0 28px 80px rgba(15,23,42,.45),inset 0 1px 0 rgba(255,255,255,.38);transform-style:preserve-3d;transition:transform .16s ease-out}
+
+  .card-head{text-align:center;margin-bottom:20px}
+  .badge{display:inline-flex;align-items:center;gap:7px;padding:4px 12px 4px 6px;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);font-size:.75rem;font-weight:700;margin-bottom:10px}
+  .badge-dot{width:20px;height:20px;border-radius:999px;background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#1e1b4b;display:grid;place-items:center;font-weight:900;font-size:.66rem}
+  h1{font-size:1.7rem;font-weight:800;margin:0;letter-spacing:-.02em;text-shadow:0 2px 12px rgba(15,23,42,.22)}
+  p.sub{margin:5px 0 0;color:var(--muted);font-size:.84rem}
+
+  label.lbl{display:block;font-size:.78rem;font-weight:600;color:rgba(255,255,255,.92);margin:14px 0 6px}
+  .inp-wrap{position:relative;display:flex;align-items:center}
+  .inp-ic{position:absolute;left:13px;width:16px;height:16px;color:rgba(255,255,255,.78);pointer-events:none}
+  input[type=text],input[type=password]{width:100%;height:44px;padding:10px 42px 10px 38px;border-radius:12px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.14);color:#ffffff;font:inherit;outline:none;transition:border-color .15s,background .15s,box-shadow .15s}
+  input[type=text]::placeholder,input[type=password]::placeholder{color:rgba(255,255,255,.6)}
+  input[type=text]:focus,input[type=password]:focus{border-color:#fde68a;background:rgba(255,255,255,.22);box-shadow:0 0 0 3px rgba(251,191,36,.3)}
+  .eye-btn{position:absolute;right:4px;width:36px;height:36px;border:0;border-radius:9px;background:transparent;color:rgba(255,255,255,.82);display:grid;place-items:center;cursor:pointer;padding:0;margin:0}
+  .eye-btn:hover{background:rgba(255,255,255,.16);color:#fff}
+  .eye-btn:focus-visible{outline:2px solid #fde68a;outline-offset:1px}
+
+  .keep{display:flex;gap:8px;align-items:center;margin:14px 0 0;cursor:pointer;font-size:.84rem;color:rgba(255,255,255,.9);user-select:none}
+  .keep input{width:16px;height:16px;accent-color:#fbbf24;cursor:pointer}
+
+  .submit-btn{margin-top:18px;width:100%;height:46px;border:0;border-radius:12px;background:linear-gradient(135deg,var(--gold-1),var(--gold-2));color:var(--gold-ink);font:800 .96rem system-ui;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 10px 26px rgba(245,158,11,.42);transition:transform .12s ease,filter .15s ease,box-shadow .15s ease}
+  .submit-btn:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.05);box-shadow:0 14px 32px rgba(245,158,11,.52)}
+  .submit-btn:active:not(:disabled){transform:translateY(0)}
+  .submit-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  .submit-btn:disabled{opacity:.65;cursor:not-allowed}
+
+  .err{color:#fff;background:rgba(220,38,38,.55);border:1px solid rgba(254,202,202,.5);padding:9px 12px;border-radius:10px;margin:14px 0 0;font-size:.84rem;display:flex;align-items:center;gap:8px;backdrop-filter:blur(8px)}
+  .foot{margin-top:16px;text-align:center;font-size:.76rem;color:rgba(255,255,255,.78)}
+
+  @media (max-width:600px){
+    .card{padding:28px 20px 24px;border-radius:22px}
+    .s4{width:96px;height:96px;right:4%}
+    .s1{width:68px;height:68px;left:6%}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .sphere,.blob,.wrap{animation:none!important}
+    .card,.submit-btn{transition:none!important}
+  }
+</style></head>
+<body>
+<div class="scene" id="scene" aria-hidden="true">
+  <div class="stripes stripes-1"></div>
+  <div class="stripes stripes-2"></div>
+  <div class="stripes stripes-3"></div>
+
+  <svg class="blob blob-1" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs>
+    <path fill="url(#g1)" d="M44.7,-67.6C58.2,-59.8,69.6,-47.5,75.4,-33C81.2,-18.5,81.4,-1.8,76.8,13.4C72.2,28.7,62.8,42.5,50.5,53.2C38.2,63.9,22.9,71.5,6.8,74.2C-9.3,76.9,-26.3,74.8,-40.9,66.6C-55.5,58.4,-67.8,44.2,-74.3,27.8C-80.8,11.4,-81.5,-7.2,-75.2,-23.5C-68.9,-39.8,-55.6,-53.8,-40.7,-61.3C-25.8,-68.8,-9.3,-69.8,4.6,-75.6C18.5,-81.5,31.2,-75.4,44.7,-67.6Z" transform="translate(100 100)"/>
+  </svg>
+  <svg class="blob blob-2" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="g2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#312e81" stop-opacity=".85"/><stop offset="100%" stop-color="#db2777" stop-opacity=".85"/></linearGradient></defs>
+    <path fill="url(#g2)" d="M39.5,-63.7C52.1,-56.3,63.9,-47.1,71.4,-34.9C78.9,-22.7,82.2,-7.6,79.9,6.6C77.6,20.8,69.7,34.1,59.1,44.9C48.5,55.7,35.2,64.1,20.4,69.4C5.6,74.7,-10.7,77,-25.4,72.2C-40.1,67.4,-53.2,55.5,-62.3,41.3C-71.4,27.1,-76.5,10.6,-75.1,-5.4C-73.7,-21.4,-65.8,-36.8,-54.1,-46.4C-42.4,-56,-26.9,-59.8,-12.5,-64.2C1.9,-68.6,15.3,-73.6,39.5,-63.7Z" transform="translate(100 100)"/>
+  </svg>
+
+  <div class="sphere s1"></div>
+  <div class="sphere s2 sphere--pink"></div>
+  <div class="sphere s3 sphere--pink"></div>
+  <div class="sphere s4 sphere--pink"></div>
+  <div class="sphere s5"></div>
+  <div class="sphere s6"></div>
+  <div class="sphere s7"></div>
+</div>
+
+<main class="wrap">
+  <form class="card" method="post" action="/login" autocomplete="on" id="login-form">
+    <div class="card-head">
+      <div class="badge"><span class="badge-dot">AI</span><span>Văn phòng AI · My Office</span></div>
+      <h1>Đăng nhập</h1>
+      <p class="sub">Truy cập không gian làm việc AI 3D</p>
+    </div>
+
+    <label class="lbl" for="u">Tên đăng nhập</label>
+    <div class="inp-wrap">
+      <svg class="inp-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <input id="u" name="username" type="text" autocomplete="username" placeholder="Nhập tên đăng nhập" required autofocus ${locked ? 'disabled' : ''}>
+    </div>
+
+    <label class="lbl" for="p">Mật khẩu</label>
+    <div class="inp-wrap">
+      <svg class="inp-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required ${locked ? 'disabled' : ''}>
+      <button type="button" class="eye-btn" id="toggle-pw" aria-label="Hiện mật khẩu" aria-pressed="false" ${locked ? 'disabled' : ''}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+
+    <label class="keep"><input type="checkbox" name="keep" value="1" checked ${locked ? 'disabled' : ''}><span>Ghi nhớ đăng nhập 30 ngày</span></label>
+    <button class="submit-btn" type="submit" id="submit-btn" ${locked ? 'disabled' : ''}><span>Đăng nhập</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+    ${msg ? `<p class="err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>${esc(msg)}</span></p>` : ''}
+    <div class="foot">Sử dụng tài khoản do Quản trị viên cấp</div>
+  </form>
+</main>
+<script>
+(() => {
+  const pw = document.getElementById('p');
+  const btn = document.getElementById('toggle-pw');
+  const form = document.getElementById('login-form');
+  const sub = document.getElementById('submit-btn');
+  const scene = document.getElementById('scene');
+  if (pw && btn) {
+    btn.addEventListener('click', () => {
+      const show = pw.type === 'password';
+      pw.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      btn.setAttribute('aria-label', show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
+    });
+  }
+  if (form && sub) {
+    form.addEventListener('submit', () => {
+      sub.disabled = true;
+      sub.textContent = 'Đang xác thực…';
+    });
+  }
+  if (form && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    window.addEventListener('pointermove', (e) => {
+      const rx = (e.clientY / window.innerHeight - 0.5) * -8;
+      const ry = (e.clientX / window.innerWidth - 0.5) * 10;
+      form.style.transform = 'rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg)';
+      if (scene) scene.style.transform = 'translate3d(' + (-ry * 1.4).toFixed(1) + 'px,' + (rx * 1.4).toFixed(1) + 'px,0)';
+    }, { passive: true });
+  }
+})();
+</script>
+</body></html>`);
 }
 const lockMsg = (until) => tr('server.pin.locked', { n: Math.max(1, Math.ceil((until - Date.now()) / 60e3)) });
 
@@ -2858,6 +2994,45 @@ const server = http.createServer((req, res) => {
     }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
     return;
   }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/competitor/')) {
+    const maxBody = url.pathname === '/api/competitor/reup/save' ? 70_000_000 : 512_000;
+    readJson(req, maxBody).then(async (b) => {
+      if (url.pathname === '/api/competitor/config') {
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được lưu Apify Token.' }); return; }
+        const out = marketing.saveCompetitorConfig(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/scan') {
+        const out = await marketing.scanCompetitorPosts(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/save') {
+        const out = await marketing.saveReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/audit') {
+        const out = await marketing.auditReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/publish') {
+        const out = await marketing.publishReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/delete') {
+        const out = marketing.deleteReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
   if (url.pathname === '/pin' && (req.method === 'GET' || req.method === 'POST')) {
     const ip = clientIp(req);
     if (isLoopback(req) || cookieOk(req)) { res.writeHead(303, { Location: '/' }).end(); return; }
@@ -3453,6 +3628,45 @@ const server = http.createServer((req, res) => {
     }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
     return;
   }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/competitor/')) {
+    const maxBody = url.pathname === '/api/competitor/reup/save' ? 70_000_000 : 512_000;
+    readJson(req, maxBody).then(async (b) => {
+      if (url.pathname === '/api/competitor/config') {
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được lưu Apify Token.' }); return; }
+        const out = marketing.saveCompetitorConfig(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/scan') {
+        const out = await marketing.scanCompetitorPosts(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/save') {
+        const out = await marketing.saveReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/audit') {
+        const out = await marketing.auditReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/publish') {
+        const out = await marketing.publishReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/delete') {
+        const out = marketing.deleteReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
   if (req.method === 'POST' && url.pathname.startsWith('/api/social/')) {
     const sameOrigin = sameOriginOf(req);
     if (!authorized(req, url) || !sameOrigin || !String(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 403, { ok: false, message: tr('server.forbidden') }); return; }
@@ -3563,9 +3777,53 @@ const server = http.createServer((req, res) => {
         json(res, out.ok ? 200 : 400, out);
         return;
       }
+      if (url.pathname === '/api/social/fanpages/posts/analyze') {
+        const out = await marketing.analyzeFanpagePost(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
       if (url.pathname === '/api/social/queue/tick') {
         const results = await marketing.processPublishQueue();
         json(res, 200, { ok: true, results, social: marketing.getSocialState() });
+        return;
+      }
+      json(res, 404, { ok: false, error: 'Not found' });
+    }).catch((err) => json(res, 500, { ok: false, error: String(err?.message || err) }));
+    return;
+  }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/competitor/')) {
+    const maxBody = url.pathname === '/api/competitor/reup/save' ? 70_000_000 : 512_000;
+    readJson(req, maxBody).then(async (b) => {
+      if (url.pathname === '/api/competitor/config') {
+        const me = currentAuthUser(req, url);
+        if (!isLoopback(req) && me?.role !== 'admin') { json(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới được lưu Apify Token.' }); return; }
+        const out = marketing.saveCompetitorConfig(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/scan') {
+        const out = await marketing.scanCompetitorPosts(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/save') {
+        const out = await marketing.saveReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/audit') {
+        const out = await marketing.auditReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/publish') {
+        const out = await marketing.publishReupVideoDraft(b || {});
+        json(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      if (url.pathname === '/api/competitor/reup/delete') {
+        const out = marketing.deleteReupVideoDraft(b?.id);
+        json(res, out.ok ? 200 : 400, out);
         return;
       }
       json(res, 404, { ok: false, error: 'Not found' });
@@ -3667,6 +3925,10 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/social/state') {
     json(res, 200, { ok: true, ...marketing.getSocialState() });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/competitor/state') {
+    json(res, 200, { ok: true, ...marketing.getCompetitorState() });
     return;
   }
   if (req.method === 'GET' && url.pathname === '/api/social/fanpages/posts') {

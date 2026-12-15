@@ -9,6 +9,7 @@ import { DEMO } from '../demo/demo.js';
 import { icon, withIcon } from './icons.js';
 import { renderProductCatalogCard, parseProductTableRows, SHOP_VOICE_PRESET } from './company-data-ui.js';
 import { appendCommentProgressControls, formatCommentProgressBadge, renderApprovalCenter, renderFanpageManager, renderReportsAndLogs, renderSocialAutoCampaignForm, renderSocialConnectionCard } from './social-auto.js';
+import { renderCompetitorReupView, renderCompetitorTop10View } from './competitor-ui.js';
 
 const q = () => (TOKEN ? `?k=${encodeURIComponent(TOKEN)}` : '');
 const STATUS_TEXT = {
@@ -33,7 +34,9 @@ let compactMode = false;
 const FALLBACK_DIVISIONS = [
   { id: 'marketing', name: 'Phòng Marketing AI', shortName: 'Marketing AI', icon: '📣', leadId: 'ceo', desc: '7 đơn vị: AI CEO + 01→06' },
   { id: 'social-auto', name: 'Phòng Tự Đăng Bài', shortName: 'Tự Đăng Bài', icon: '📱', leadId: 'auto_lead', desc: '07. Social Media Automation + 6 AI' },
+  { id: 'competitor-intel', name: 'Phòng Phân tích Đối thủ', shortName: 'Phân tích Đối thủ', icon: '🔍', leadId: 'research', desc: 'Apify + Meta Ad Library · Top 10 & Reup An Toàn' },
 ];
+let prefillReupPost = null;
 
 const getDivisions = () => (mktState.divisions?.length ? mktState.divisions : FALLBACK_DIVISIONS);
 const activeDivision = () => getDivisions().find((d) => d.id === selectedDivision) || getDivisions()[0];
@@ -369,10 +372,17 @@ function pendingCount(divId = '') {
 const SYS_NAV_ITEMS = [
   { id: 'channels', icon: 'radio', label: 'Kênh đăng', fullTitle: 'Kết nối Fanpage & Make' },
   { id: 'data', icon: 'database', label: 'Kho dữ liệu', fullTitle: 'Kho dữ liệu chung' },
-  { id: 'config', icon: 'gear', label: 'API AI', fullTitle: 'Cài đặt API AI' },
+  { id: 'staff', icon: 'users', label: 'Quản lí nhân viên', fullTitle: 'Quản lí nhân viên & Phân quyền tài khoản' },
+  { id: 'config', icon: 'key', label: 'Kho API', fullTitle: 'Kho API (AI & Dữ liệu ngoài)' },
 ];
 
 function getDivisionNavItems(divId = selectedDivision) {
+  if (divId === 'competitor-intel') {
+    return [
+      { id: 'comp-top10', icon: 'sparkles', label: 'Top 10 Hot', fullTitle: 'Phân tích Đối thủ & Top 10 Bài Hot' },
+      { id: 'comp-reup', icon: 'shield', label: 'Reup An Toàn', fullTitle: 'Lưu & Reup Video Có Ghi Nguồn + Kiểm Duyệt AI' },
+    ];
+  }
   if (divId === 'social-auto') {
     const list = divCampaigns('social-auto');
     const c = list.find((x) => x.id === selectedCampaignId) || list[0] || null;
@@ -411,8 +421,8 @@ function renderRailNav() {
     divsEl.replaceChildren();
     for (const div of getDivisions()) {
       const n = pendingCount(div.id);
-      const shortLbl = div.id === 'social-auto' ? 'Tự Đăng Bài' : 'Marketing AI';
-      const divIcon = div.id === 'social-auto' ? 'share' : 'megaphone';
+      const shortLbl = div.id === 'social-auto' ? 'Tự Đăng Bài' : div.id === 'competitor-intel' ? 'Phân tích Đối thủ' : 'Marketing AI';
+      const divIcon = div.id === 'social-auto' ? 'share' : div.id === 'competitor-intel' ? 'search' : 'megaphone';
       divsEl.append(mkRailButton({
         iconName: divIcon,
         label: shortLbl,
@@ -425,7 +435,7 @@ function renderRailNav() {
           selectedCampaignId = camps[0]?.id || '';
           selectedDeptId = div.leadId || 'ceo';
           const validIds = new Set([...getDivisionNavItems(div.id), ...SYS_NAV_ITEMS].map((x) => x.id));
-          if (!validIds.has(tabNow)) tabNow = div.id === 'social-auto' ? 'autopost' : 'campaigns';
+          if (!validIds.has(tabNow)) tabNow = div.id === 'social-auto' ? 'autopost' : div.id === 'competitor-intel' ? 'comp-top10' : 'campaigns';
           syncBadge();
           render();
         },
@@ -527,7 +537,7 @@ async function ensureFileLoaded(campaignId, deptId) {
 
 function setTab(next) {
   const validIds = new Set([...getDivisionNavItems(selectedDivision), ...SYS_NAV_ITEMS].map((x) => x.id));
-  tabNow = validIds.has(next) ? next : (selectedDivision === 'social-auto' ? 'autopost' : 'campaigns');
+  tabNow = validIds.has(next) ? next : (selectedDivision === 'social-auto' ? 'autopost' : selectedDivision === 'competitor-intel' ? 'comp-top10' : 'campaigns');
   renderRailNav();
   render();
 }
@@ -3202,8 +3212,13 @@ function renderAuthAccountCard() {
   return authCard;
 }
 
+function renderStaffTab() {
+  const wrap = document.createDocumentFragment();
+  wrap.append(renderAuthAccountCard());
+  return wrap;
+}
+
 function renderConfigTab() {
-  const authCard = renderAuthAccountCard();
   const llm = mktState.llm || {};
   const card = el('div', 'mkt-card');
   const form = el('form', 'mkt-form');
@@ -3348,16 +3363,82 @@ function renderConfigTab() {
     })()
     : null;
 
-  form.append(pWrap, modelApiBtn, oKey.w, oBase.w, oMod.w, gKey.w, gMod.w, aKey.w, aMod.w, saveBtn);
+  const secOpenAi = el('div', 'mkt-sec');
+  const headOpenAi = el('div', 'mkt-row');
+  headOpenAi.append(el('span', 'mkt-sec-head', '1. OpenAI / ModelAPI / Proxy tương thích'), modelApiBtn);
+  const gOpenAi = el('div', 'mkt-grid2');
+  gOpenAi.append(oKey.w, oBase.w);
+  secOpenAi.append(headOpenAi, gOpenAi, oMod.w);
+
+  const secGem = el('div', 'mkt-sec');
+  secGem.append(el('span', 'mkt-sec-head', '2. Google Gemini API'));
+  const gGem = el('div', 'mkt-grid2');
+  gGem.append(gKey.w, gMod.w);
+  secGem.append(gGem);
+
+  const secAnt = el('div', 'mkt-sec');
+  secAnt.append(el('span', 'mkt-sec-head', '3. Anthropic Claude API'));
+  const gAnt = el('div', 'mkt-grid2');
+  gAnt.append(aKey.w, aMod.w);
+  secAnt.append(gAnt);
+
+  form.append(pWrap, secOpenAi, secGem, secAnt, saveBtn);
   const cfgTitle = el('h3', 'mkt-title mkt-title-ic');
-  cfgTitle.append(withIcon('key', 'Kết nối bộ não AI cho các phòng ban'));
+  cfgTitle.append(withIcon('key', 'Kho API AI (Bộ não các phòng ban)'));
   card.append(
     cfgTitle,
     banner,
     ...(conflictWarn ? [conflictWarn] : []),
-    el('p', 'mkt-muted', 'Key được lưu cục bộ trong data/marketing-config.json (hoặc bạn có thể đặt GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY trong file .env.local).'),
+    el('p', 'mkt-muted', 'Key được lưu cục bộ trong data/marketing-config.json (hoặc đặt trong .env.local).'),
     form
   );
+
+  // External Data & Scraper APIs Card (Apify)
+  const extCard = el('div', 'mkt-card');
+  const extHead = el('div', 'mkt-row');
+  const extTitle = el('h3', 'mkt-title mkt-title-ic');
+  extTitle.append(withIcon('database', 'Kho API Dữ liệu & Quét đối thủ (Apify)'));
+  const extBadge = el('span', 'mkt-pill', 'Đang kiểm tra…');
+  extHead.append(extTitle, extBadge);
+
+  const apifyForm = el('form', 'mkt-form');
+  const fApify = mk('Apify API Token (dùng gói Free $5/tháng để quét bài đối thủ)', 'password', 'apify_api_...');
+  const apifyActs = el('div', 'mkt-row');
+  const saveApifyBtn = el('button', 'btn btn--confirm btn--sm');
+  saveApifyBtn.type = 'submit';
+  saveApifyBtn.append(withIcon('save', 'Lưu Apify Token'));
+  const clearApifyBtn = el('button', 'btn btn--sm');
+  clearApifyBtn.type = 'button';
+  clearApifyBtn.append(withIcon('trash', 'Xóa token'));
+  apifyActs.append(saveApifyBtn, clearApifyBtn);
+  apifyForm.append(fApify.w, apifyActs);
+
+  const syncExtBadge = (cfg) => {
+    const on = !!cfg?.apifyConfigured;
+    extBadge.dataset.st = on ? 'approved' : 'pending_review';
+    extBadge.textContent = on ? `Đã nối (${cfg.apifyMasked})` : 'Chưa cấu hình';
+    clearApifyBtn.hidden = !on;
+  };
+  apiGet('/api/competitor/state').then((r) => { if (r?.ok) syncExtBadge(r.config); });
+
+  apifyForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    saveApifyBtn.disabled = true;
+    const r = await apiPost('/api/competitor/config', { apifyToken: fApify.i.value.trim() });
+    saveApifyBtn.disabled = false;
+    if (r?.ok) {
+      fApify.i.value = '';
+      syncExtBadge(r.config);
+      toast('Đã lưu Apify API Token vào Kho API!');
+    } else toast(r?.error || 'Không lưu được Apify Token');
+  });
+  clearApifyBtn.addEventListener('click', async () => {
+    clearApifyBtn.disabled = true;
+    const r = await apiPost('/api/competitor/config', { apifyToken: '' });
+    clearApifyBtn.disabled = false;
+    if (r?.ok) { syncExtBadge(r.config); toast('Đã xóa Apify Token!'); }
+  });
+  extCard.append(extHead, el('p', 'mkt-muted', 'Dùng cho phòng Phân tích Đối thủ (quét bài viết Fanpage đối thủ & tìm bài hot theo chủ đề).'), apifyForm);
 
   // Show loaded skills from marketing-skills/ so the Director can see what each department is trained on.
   const sk = mktState.skills;
@@ -3383,11 +3464,11 @@ function renderConfigTab() {
     }
     for (const ln of lines) skCard.append(el('p', 'mkt-path', ln));
     const wrap = document.createDocumentFragment();
-    wrap.append(authCard, card, skCard);
+    wrap.append(card, extCard, skCard);
     return wrap;
   }
   const wrap = document.createDocumentFragment();
-  wrap.append(authCard, card);
+  wrap.append(card, extCard);
   return wrap;
 }
 
@@ -3673,7 +3754,9 @@ function renderSocialView(viewId) {
     frag.append(renderReportsAndLogs({
       campaign: c,
       social,
+      apiGet,
       apiPost,
+      mdBlocks,
       toast,
       loadState,
       onViewCeoReport: () => {
@@ -3689,12 +3772,35 @@ function render() {
   if (!bodyEl) return;
   bodyEl.replaceChildren();
   if (tabNow === 'autopost') bodyEl.append(renderScheduleModeCard(divDepts(selectedDivision), activeDivision()));
-  else if (tabNow === 'calendar') bodyEl.append(renderAutoPostCalendarTab());
+  else if (tabNow === 'comp-top10') {
+    bodyEl.append(renderCompetitorTop10View({
+      apiGet,
+      apiPost,
+      mdBlocks,
+      toast,
+      onOpenApiVault: () => setTab('config'),
+      onPickForReup: (post) => {
+        prefillReupPost = post;
+        setTab('comp-reup');
+      },
+    }));
+  } else if (tabNow === 'comp-reup') {
+    const postToLoad = prefillReupPost;
+    prefillReupPost = null;
+    bodyEl.append(renderCompetitorReupView({
+      apiGet,
+      apiPost,
+      social: mktState.social || {},
+      prefillPost: postToLoad,
+      toast,
+    }));
+  } else if (tabNow === 'calendar') bodyEl.append(renderAutoPostCalendarTab());
   else if (tabNow === 'campaigns') bodyEl.append(renderCampaignsTab());
   else if (tabNow === 'approval' || tabNow === 'analytics') bodyEl.append(renderSocialView(tabNow));
   else if (tabNow === 'new') bodyEl.append(renderNewTab());
   else if (tabNow === 'channels') bodyEl.append(renderChannelsTab());
   else if (tabNow === 'data') bodyEl.append(renderDataTab());
+  else if (tabNow === 'staff') bodyEl.append(renderStaffTab());
   else bodyEl.append(renderConfigTab());
 }
 

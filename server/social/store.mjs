@@ -213,6 +213,49 @@ export function createSocialStore(dataDir) {
 
     CREATE INDEX IF NOT EXISTS idx_comment_jobs_due ON comment_jobs(status, next_run_at);
     CREATE INDEX IF NOT EXISTS idx_comment_jobs_post ON comment_jobs(post_id, comment_index);
+
+    CREATE TABLE IF NOT EXISTS competitor_config (
+      key TEXT PRIMARY KEY,
+      value TEXT DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS competitor_posts (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      page_name TEXT DEFAULT '',
+      post_url TEXT DEFAULT '',
+      message TEXT DEFAULT '',
+      media_type TEXT DEFAULT 'text',
+      media_url TEXT DEFAULT '',
+      thumb_url TEXT DEFAULT '',
+      likes INTEGER DEFAULT 0,
+      comments INTEGER DEFAULT 0,
+      shares INTEGER DEFAULT 0,
+      ads_days INTEGER DEFAULT 0,
+      score REAL DEFAULT 0,
+      ai_note TEXT DEFAULT '',
+      created_at INTEGER NOT NULL,
+      scanned_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reup_drafts (
+      id TEXT PRIMARY KEY,
+      title TEXT DEFAULT '',
+      video_url TEXT DEFAULT '',
+      local_file TEXT DEFAULT '',
+      source_author TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL DEFAULT '',
+      caption TEXT DEFAULT '',
+      audit_verdict TEXT DEFAULT 'pending',
+      audit_report TEXT DEFAULT '',
+      audit_json TEXT DEFAULT '{}',
+      status TEXT DEFAULT 'draft',
+      fanpage_id TEXT DEFAULT '',
+      external_post_id TEXT DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Non-destructive column migrations for existing databases
@@ -1345,6 +1388,151 @@ export function createSocialStore(dataDir) {
     return { ok: true, fanpages: listFanpages() };
   }
 
+  /* ---------- Competitor Intelligence & Safe Reup Storage ---------- */
+  function getCompetitorTokenSecret() {
+    const row = db.prepare("SELECT value FROM competitor_config WHERE key = 'apify_token'").get();
+    return String(row?.value || process.env.APIFY_API_TOKEN || '').trim();
+  }
+
+  function pubCompetitorConfig() {
+    const tok = getCompetitorTokenSecret();
+    return { apifyConfigured: Boolean(tok), apifyMasked: maskSecret(tok) };
+  }
+
+  function saveCompetitorToken(token) {
+    const clean = String(token || '').trim();
+    const now = Date.now();
+    db.prepare(`
+      INSERT INTO competitor_config (key, value, updated_at) VALUES ('apify_token', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(clean, now);
+    return pubCompetitorConfig();
+  }
+
+  function saveCompetitorPosts(items = []) {
+    const now = Date.now();
+    const stmt = db.prepare(`
+      INSERT INTO competitor_posts (id, source, page_name, post_url, message, media_type, media_url, thumb_url, likes, comments, shares, ads_days, score, ai_note, created_at, scanned_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        page_name=excluded.page_name, post_url=excluded.post_url, message=excluded.message,
+        media_type=excluded.media_type, media_url=excluded.media_url, thumb_url=excluded.thumb_url,
+        likes=excluded.likes, comments=excluded.comments, shares=excluded.shares,
+        ads_days=excluded.ads_days, score=excluded.score, ai_note=CASE WHEN excluded.ai_note != '' THEN excluded.ai_note ELSE competitor_posts.ai_note END,
+        scanned_at=excluded.scanned_at
+    `);
+    for (const p of items) {
+      stmt.run(
+        String(p.id), String(p.source || 'apify'), String(p.pageName || ''), String(p.postUrl || ''),
+        String(p.message || ''), String(p.mediaType || 'text'), String(p.mediaUrl || ''), String(p.thumbUrl || ''),
+        Number(p.likes || 0), Number(p.comments || 0), Number(p.shares || 0), Number(p.adsDays || 0),
+        Number(p.score || 0), String(p.aiNote || ''), Number(p.createdAt || now), now,
+      );
+    }
+    return listCompetitorPosts();
+  }
+
+  function listCompetitorPosts(limit = 30) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 30));
+    return db.prepare('SELECT * FROM competitor_posts ORDER BY score DESC, scanned_at DESC LIMIT ?').all(safeLimit).map((r) => ({
+      id: r.id,
+      source: r.source,
+      pageName: r.page_name,
+      postUrl: r.post_url,
+      message: r.message,
+      mediaType: r.media_type,
+      mediaUrl: r.media_url,
+      thumbUrl: r.thumb_url,
+      likes: Number(r.likes || 0),
+      comments: Number(r.comments || 0),
+      shares: Number(r.shares || 0),
+      adsDays: Number(r.ads_days || 0),
+      score: Number(r.score || 0),
+      aiNote: String(r.ai_note || ''),
+      createdAt: Number(r.created_at || 0),
+      scannedAt: Number(r.scanned_at || 0),
+    }));
+  }
+
+  function clearCompetitorPosts() {
+    db.prepare('DELETE FROM competitor_posts').run();
+  }
+
+  function mapReupRow(r) {
+    if (!r) return null;
+    return {
+      id: r.id,
+      title: String(r.title || ''),
+      videoUrl: String(r.video_url || ''),
+      localFile: String(r.local_file || ''),
+      sourceAuthor: String(r.source_author || ''),
+      sourceUrl: String(r.source_url || ''),
+      caption: String(r.caption || ''),
+      auditVerdict: String(r.audit_verdict || 'pending'),
+      auditReport: String(r.audit_report || ''),
+      auditData: safeJson(r.audit_json, {}),
+      status: String(r.status || 'draft'),
+      fanpageId: String(r.fanpage_id || ''),
+      externalPostId: String(r.external_post_id || ''),
+      createdAt: Number(r.created_at || 0),
+      updatedAt: Number(r.updated_at || 0),
+    };
+  }
+
+  function listReupDrafts(limit = 30) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 30));
+    return db.prepare('SELECT * FROM reup_drafts ORDER BY updated_at DESC LIMIT ?').all(safeLimit).map(mapReupRow);
+  }
+
+  function getReupDraft(id) {
+    return mapReupRow(db.prepare('SELECT * FROM reup_drafts WHERE id = ?').get(String(id || '')));
+  }
+
+  function saveReupDraft(input = {}) {
+    const now = Date.now();
+    const cur = input.id ? getReupDraft(input.id) : null;
+    const id = cur?.id || `reup-${now.toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+    const sourceAuthor = String(input.sourceAuthor ?? cur?.sourceAuthor ?? '').trim();
+    const sourceUrl = String(input.sourceUrl ?? cur?.sourceUrl ?? '').trim();
+    const videoUrl = String(input.videoUrl ?? cur?.videoUrl ?? '').trim();
+    const localFile = String(input.localFile ?? cur?.localFile ?? '').trim();
+    const caption = String(input.caption ?? cur?.caption ?? '').trim();
+    const title = String(input.title ?? cur?.title ?? (sourceAuthor ? `Reup từ ${sourceAuthor}` : 'Video Reup')).trim();
+    // Reset audit if source/caption/video changed
+    const contentChanged = cur && (
+      sourceAuthor !== cur.sourceAuthor
+      || sourceUrl !== cur.sourceUrl
+      || caption !== cur.caption
+      || videoUrl !== cur.videoUrl
+      || localFile !== cur.localFile
+    );
+    const auditVerdict = input.auditVerdict ?? (contentChanged ? 'pending' : (cur?.auditVerdict || 'pending'));
+    const auditReport = input.auditReport ?? (contentChanged ? '' : (cur?.auditReport || ''));
+    const auditJson = input.auditData ? JSON.stringify(input.auditData) : (contentChanged ? '{}' : JSON.stringify(cur?.auditData || {}));
+    const status = String(input.status ?? cur?.status ?? 'draft');
+    const fanpageId = String(input.fanpageId ?? cur?.fanpageId ?? '');
+    const externalPostId = String(input.externalPostId ?? cur?.externalPostId ?? '');
+
+    if (cur) {
+      db.prepare(`
+        UPDATE reup_drafts SET title=?, video_url=?, local_file=?, source_author=?, source_url=?, caption=?,
+          audit_verdict=?, audit_report=?, audit_json=?, status=?, fanpage_id=?, external_post_id=?, updated_at=?
+        WHERE id=?
+      `).run(title, videoUrl, localFile, sourceAuthor, sourceUrl, caption, auditVerdict, auditReport, auditJson, status, fanpageId, externalPostId, now, id);
+    } else {
+      db.prepare(`
+        INSERT INTO reup_drafts (id, title, video_url, local_file, source_author, source_url, caption, audit_verdict, audit_report, audit_json, status, fanpage_id, external_post_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, title, videoUrl, localFile, sourceAuthor, sourceUrl, caption, auditVerdict, auditReport, auditJson, status, fanpageId, externalPostId, now, now);
+    }
+    return getReupDraft(id);
+  }
+
+  function deleteReupDraft(id) {
+    db.prepare('DELETE FROM reup_drafts WHERE id = ?').run(String(id || ''));
+    return { ok: true };
+  }
+
   function close() {
     try { db.close(); } catch { /* ignore */ }
   }
@@ -1393,6 +1581,16 @@ export function createSocialStore(dataDir) {
     getMetricsSummary,
     logActivity,
     listLogs,
+    getCompetitorTokenSecret,
+    pubCompetitorConfig,
+    saveCompetitorToken,
+    saveCompetitorPosts,
+    listCompetitorPosts,
+    clearCompetitorPosts,
+    listReupDrafts,
+    getReupDraft,
+    saveReupDraft,
+    deleteReupDraft,
     close,
   };
 }

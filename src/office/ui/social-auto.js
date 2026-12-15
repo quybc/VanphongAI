@@ -1736,48 +1736,345 @@ export function renderFanpageManager({ social, apiGet, apiPost, toast, loadState
 }
 
 /** Reports, Post Metrics Sync, CEO Summary & Full SQLite Audit Activity Logs. */
-export function renderReportsAndLogs({ campaign, social, apiPost, toast, loadState, onViewCeoReport }) {
+const LOG_ACTION_LABELS = {
+  'comments.completed': 'Hoàn tất rải bình luận',
+  'comments.progress': 'Đang rải bình luận',
+  'comments.queued': 'Xếp hàng rải bình luận',
+  'comments.paused': 'Tạm dừng rải bình luận',
+  'comments.resumed': 'Tiếp tục rải bình luận',
+  'comments.backoff': 'Tạm nghỉ chống spam',
+  'comments.item_failed': 'Bình luận lỗi',
+  'post.published': 'Đăng bài thành công',
+  'post.approved': 'Đã duyệt bài đăng',
+  'post.failed': 'Đăng bài thất bại',
+  'campaign.paused': 'Tạm dừng chiến dịch',
+  'campaign.resumed': 'Tiếp tục chiến dịch',
+  'fanpage.default_set': 'Đặt Fanpage mặc định',
+};
+
+const fmtNum = (n) => Number(n || 0).toLocaleString('vi-VN');
+
+export function renderReportsAndLogs({ campaign, social, apiGet, apiPost, mdBlocks, toast, loadState, onViewCeoReport }) {
   const frag = document.createDocumentFragment();
   const sum = social?.metricsSummary || {};
+  const fpById = new Map((social?.fanpages || []).map((f) => [f.id, f.pageName || f.name]));
+  const fbPages = (social?.fanpages || []).filter((f) => f.platform === 'facebook' && f.enabled !== false);
   const published = (social?.posts || []).filter((p) => p.status === 'published' && (!campaign || p.campaignId === campaign.id));
   const logs = (social?.logs || []).filter((l) => !campaign || !l.campaignId || l.campaignId === campaign.id);
 
+  // 0. Fanpage Post Selector + AI Performance Evaluation & Improvement Advisor
+  const aiCard = el('div', 'mkt-card mkt-page-seed');
+  const aiHead = el('div', 'mkt-row');
+  const aiTitle = el('h3', 'mkt-title mkt-title-ic');
+  aiTitle.append(withIcon('sparkles', 'Đánh giá hiệu quả bài viết Fanpage & Gợi ý AI'));
+  aiHead.append(aiTitle, el('span', 'mkt-muted', 'Chọn Page → tải bài → chọn 1 bài để xem chỉ số & phương án cải thiện'));
+
+  const aiControls = el('div', 'mkt-grid2');
+  const pageSel = el('select', 'mkt-select');
+  pageSel.setAttribute('aria-label', 'Chọn Fanpage để xem hiệu quả bài viết');
+  if (!fbPages.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Chưa kết nối Fanpage Facebook nào';
+    pageSel.append(opt);
+    pageSel.disabled = true;
+  } else {
+    for (const fp of fbPages) {
+      const opt = document.createElement('option');
+      opt.value = fp.id;
+      opt.textContent = fp.pageName || fp.name;
+      if (fp.isDefault) opt.selected = true;
+      pageSel.append(opt);
+    }
+  }
+
+  const filterRow = el('div', 'mkt-row');
+  const searchInp = el('input');
+  searchInp.type = 'search';
+  searchInp.placeholder = 'Lọc bài viết theo nội dung...';
+  searchInp.style.flex = '1';
+  searchInp.style.minWidth = '160px';
+  const loadBtn = el('button', 'btn btn--sm');
+  loadBtn.type = 'button';
+  loadBtn.disabled = !fbPages.length;
+  loadBtn.append(withIcon('refresh', 'Tải bài viết của Page'));
+  filterRow.append(searchInp, loadBtn);
+  aiControls.append(pageSel, filterRow);
+
+  const postsWrap = el('div', 'mkt-page-posts');
+  const actionRow = el('div', 'mkt-row');
+  const selSummary = el('span', 'mkt-muted', 'Chưa chọn bài viết nào');
+  const analyzeBtn = el('button', 'btn btn--confirm');
+  analyzeBtn.type = 'button';
+  analyzeBtn.disabled = true;
+  analyzeBtn.append(withIcon('sparkles', 'Xem hiệu quả & Đánh giá AI'));
+  actionRow.append(selSummary, analyzeBtn);
+
+  const resultBox = el('div', 'mkt-ai-analysis');
+  resultBox.hidden = true;
+
+  let loadedPosts = [];
+  let loadedForPage = '';
+  let loadErr = '';
+  let pickedPost = null;
+
+  const syncAnalyzeBtn = () => {
+    if (!pickedPost) {
+      selSummary.textContent = 'Tích chọn 1 bài viết ở danh sách trên để phân tích';
+      analyzeBtn.disabled = true;
+    } else {
+      const sn = (pickedPost.message || `Bài #${pickedPost.id}`).replace(/\s+/g, ' ').trim();
+      selSummary.textContent = `Đã chọn: ${sn.length > 56 ? `${sn.slice(0, 56)}…` : sn}`;
+      analyzeBtn.disabled = false;
+    }
+  };
+
+  const renderPosts = () => {
+    postsWrap.replaceChildren();
+    if (!fbPages.length) {
+      postsWrap.append(el('p', 'mkt-muted', 'Hãy kết nối Fanpage Facebook ở tab Kênh đăng để tải bài viết và phân tích hiệu quả.'));
+      syncAnalyzeBtn();
+      return;
+    }
+    if (loadErr) {
+      postsWrap.append(el('div', 'mkt-banner mkt-banner--warn', loadErr));
+      syncAnalyzeBtn();
+      return;
+    }
+    if (!loadedForPage) {
+      postsWrap.append(el('p', 'mkt-muted', 'Chọn Fanpage rồi bấm "Tải bài viết của Page" để xem danh sách bài đã đăng.'));
+      syncAnalyzeBtn();
+      return;
+    }
+    const qText = searchInp.value.trim().toLowerCase();
+    const filtered = loadedPosts.filter((p) => !qText || (p.message || '').toLowerCase().includes(qText) || p.id.toLowerCase().includes(qText));
+    if (!filtered.length) {
+      postsWrap.append(el('p', 'mkt-muted', qText ? 'Không có bài viết nào khớp từ khóa lọc.' : 'Fanpage này chưa có bài viết công khai nào.'));
+      syncAnalyzeBtn();
+      return;
+    }
+    for (const post of filtered) {
+      const on = pickedPost?.id === post.id;
+      const item = el('label', `mkt-page-post mkt-page-post--pick${on ? ' is-sel' : ''}`);
+      const radio = el('input', 'mkt-page-radio');
+      radio.type = 'radio';
+      radio.name = 'mkt-analyze-post';
+      radio.checked = on;
+      radio.addEventListener('change', () => {
+        pickedPost = post;
+        resultBox.hidden = true;
+        renderPosts();
+      });
+
+      const main = el('div', 'mkt-page-post-main');
+      if (post.pictureUrl) {
+        const img = el('img', 'mkt-page-post-thumb');
+        img.src = post.pictureUrl;
+        img.alt = 'Ảnh bài viết';
+        main.append(img);
+      }
+      const txtCol = el('div', 'mkt-page-post-txt');
+      const snippet = (post.message || '(Bài viết không có chữ)').replace(/\s+/g, ' ').trim();
+      txtCol.append(el('b', null, snippet.length > 140 ? `${snippet.slice(0, 140)}…` : snippet));
+      const metaRow = el('div', 'mkt-row');
+      const metaParts = [];
+      if (post.createdTime) metaParts.push(new Date(post.createdTime).toLocaleString('vi-VN'));
+      metaParts.push(`ID: ${post.id}`);
+      metaRow.append(el('small', 'mkt-muted', metaParts.join(' · ')));
+      if (post.permalinkUrl) {
+        const a = el('a', 'mkt-muted');
+        a.href = post.permalinkUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = 'Xem bài ↗';
+        a.addEventListener('click', (ev) => ev.stopPropagation());
+        metaRow.append(a);
+      }
+      txtCol.append(metaRow);
+      main.append(txtCol);
+      item.append(radio, main);
+      postsWrap.append(item);
+    }
+    syncAnalyzeBtn();
+  };
+
+  loadBtn.addEventListener('click', async () => {
+    const fpId = pageSel.value;
+    if (!fpId || !apiGet) return;
+    loadBtn.disabled = true;
+    loadErr = '';
+    pickedPost = null;
+    resultBox.hidden = true;
+    postsWrap.replaceChildren(el('p', 'mkt-muted', 'Đang tải danh sách bài viết từ Facebook Page...'));
+    const r = await apiGet(`/api/social/fanpages/posts?fanpageId=${encodeURIComponent(fpId)}&limit=25`);
+    loadBtn.disabled = false;
+    loadedForPage = fpId;
+    if (r?.ok) loadedPosts = r.posts || [];
+    else { loadedPosts = []; loadErr = r?.error || 'Không tải được bài viết của Fanpage.'; }
+    renderPosts();
+  });
+
+  pageSel.addEventListener('change', () => {
+    loadedPosts = [];
+    loadedForPage = '';
+    loadErr = '';
+    pickedPost = null;
+    resultBox.hidden = true;
+    renderPosts();
+  });
+  searchInp.addEventListener('input', renderPosts);
+
+  analyzeBtn.addEventListener('click', async () => {
+    if (!pickedPost) return;
+    analyzeBtn.disabled = true;
+    analyzeBtn.replaceChildren(withIcon('sparkles', 'AI đang kéo chỉ số & phân tích…'));
+    resultBox.hidden = false;
+    resultBox.replaceChildren(el('p', 'mkt-muted', 'Đang lấy số liệu thực tế từ Facebook và nhờ AI đánh giá phương án cải thiện...'));
+    const r = await apiPost('/api/social/fanpages/posts/analyze', {
+      fanpageId: pageSel.value,
+      externalPostId: pickedPost.id,
+      message: pickedPost.message || '',
+      createdTime: pickedPost.createdTime || '',
+      permalinkUrl: pickedPost.permalinkUrl || '',
+    });
+    analyzeBtn.disabled = false;
+    analyzeBtn.replaceChildren(withIcon('sparkles', 'Xem hiệu quả & Đánh giá AI'));
+    resultBox.replaceChildren();
+    if (!r?.ok) {
+      resultBox.append(el('div', 'mkt-banner mkt-banner--warn', r?.error || 'Không phân tích được bài viết.'));
+      return;
+    }
+    const m = r.metrics || {};
+    const mHead = el('div', 'mkt-row');
+    mHead.append(
+      el('b', null, `Kết quả đo lường · ${r.pageName || 'Fanpage'}`),
+      el('span', 'mkt-pill', `Tương tác / Reach: ${r.engagementRate || 0}%`),
+    );
+    const mRow = el('div', 'mkt-perf-metrics');
+    for (const [lbl, val] of [
+      ['Hiển thị', fmtNum(m.impressions)],
+      ['Reach', fmtNum(m.reach)],
+      ['Thích', fmtNum(m.likes)],
+      ['Bình luận', fmtNum(m.comments)],
+      ['Chia sẻ', fmtNum(m.shares)],
+      ['Click', fmtNum(m.clicks)],
+    ]) {
+      const chip = el('span', 'mkt-metric-chip');
+      chip.append(document.createTextNode(`${lbl}: `), el('b', null, val));
+      mRow.append(chip);
+    }
+    resultBox.append(mHead, mRow);
+    if (r.metricsError) {
+      resultBox.append(el('div', 'mkt-banner mkt-banner--warn', `Lưu ý chỉ số Facebook: ${r.metricsError}`));
+    }
+    if (r.aiError) {
+      resultBox.append(el('div', 'mkt-banner mkt-banner--warn', `AI chưa phân tích được: ${r.aiError}`));
+    } else if (r.analysis) {
+      const aiHeadRow = el('div', 'mkt-row');
+      aiHeadRow.append(el('b', null, `Đánh giá & Phương án cải thiện của AI${r.model ? ` (${r.model})` : ''}`));
+      const copyBtn = el('button', 'btn btn--sm');
+      copyBtn.type = 'button';
+      copyBtn.append(withIcon('copy', 'Copy gợi ý'));
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(r.analysis).then(() => toast('Đã copy phân tích & gợi ý AI!')).catch(() => {});
+      });
+      aiHeadRow.append(copyBtn);
+      const mdBox = el('div', 'mkt-preview md');
+      if (mdBlocks) mdBox.append(mdBlocks(r.analysis));
+      else mdBox.textContent = r.analysis;
+      resultBox.append(aiHeadRow, mdBox);
+    }
+  });
+
+  renderPosts();
+  aiCard.append(aiHead, aiControls, postsWrap, actionRow, resultBox);
+  frag.append(aiCard);
+
+  // 1. KPI Overview Card (Veltra Stat Grid)
   const kpiCard = el('div', 'mkt-card');
-  kpiCard.append(
-    el('div', 'mkt-row', null),
-  );
   const kpiHead = el('div', 'mkt-row');
   const kpiTitle = el('h3', 'mkt-title mkt-title-ic');
   kpiTitle.append(withIcon('chart', 'Báo cáo Hiệu quả Xuất bản'));
-  kpiHead.append(kpiTitle);
+  const kpiActs = el('div', 'mkt-row');
+  if (published.length > 0) {
+    const syncAllBtn = el('button', 'btn btn--sm');
+    syncAllBtn.type = 'button';
+    syncAllBtn.append(withIcon('refresh', `Kéo chỉ số tất cả (${published.length})`));
+    syncAllBtn.addEventListener('click', async () => {
+      syncAllBtn.disabled = true;
+      let okCnt = 0;
+      for (const p of published) {
+        const r = await apiPost('/api/social/posts/metrics', { postId: p.id });
+        if (r?.ok) okCnt++;
+      }
+      syncAllBtn.disabled = false;
+      toast(okCnt ? `Đã đồng bộ chỉ số ${okCnt}/${published.length} bài viết!` : 'Chưa kéo được chỉ số từ API');
+      await loadState();
+    });
+    kpiActs.append(syncAllBtn);
+  }
   if (campaign?.departments?.auto_lead?.status === 'pending_review' || campaign?.departments?.auto_lead?.status === 'approved') {
     const ceoBtn = el('button', 'btn btn--confirm btn--sm');
     ceoBtn.type = 'button';
-    ceoBtn.append(withIcon('clipboard', 'Xem Báo cáo gửi AI CEO'));
+    ceoBtn.append(withIcon('clipboard', 'Xem Báo cáo AI CEO'));
     ceoBtn.addEventListener('click', () => onViewCeoReport?.());
-    kpiHead.append(ceoBtn);
+    kpiActs.append(ceoBtn);
   }
-  kpiCard.append(
-    kpiHead,
-    el('p', 'mkt-muted', `Đã đăng: ${sum.publishedCount || 0} bài · Hiển thị: ${sum.impressions || 0} · Reach: ${sum.reach || 0} · Thích: ${sum.likes || 0} · Bình luận: ${sum.comments || 0} · Chia sẻ: ${sum.shares || 0} · Click: ${sum.clicks || 0} · Đơn: ${sum.orders || 0}`)
-  );
+  kpiHead.append(kpiTitle, kpiActs);
+
+  const kpiGrid = el('div', 'mkt-kpi-grid');
+  const kpis = [
+    { label: 'Đã xuất bản', val: `${fmtNum(sum.publishedCount)} bài`, sub: campaign ? `Chiến dịch này: ${published.length} bài` : 'Toàn hệ thống' },
+    { label: 'Hiển thị', val: fmtNum(sum.impressions), sub: `Reach: ${fmtNum(sum.reach)}` },
+    { label: 'Lượt thích', val: fmtNum(sum.likes), sub: 'Tương tác cảm xúc' },
+    { label: 'Bình luận', val: fmtNum(sum.comments), sub: 'Bao gồm rải SP' },
+    { label: 'Chia sẻ', val: fmtNum(sum.shares), sub: 'Lan tỏa tự nhiên' },
+    { label: 'Click / Đơn', val: fmtNum(sum.clicks), sub: `Đơn hàng: ${fmtNum(sum.orders)}` },
+  ];
+  for (const k of kpis) {
+    const tile = el('div', 'mkt-kpi-tile');
+    tile.append(el('span', 'mkt-kpi-lbl', k.label), el('b', 'mkt-kpi-val', k.val), el('small', 'mkt-kpi-sub', k.sub));
+    kpiGrid.append(tile);
+  }
+  kpiCard.append(kpiHead, kpiGrid);
   frag.append(kpiCard);
 
+  // 2. Per-Post Performance Cards
   const perfCard = el('div', 'mkt-card');
-  perfCard.append(el('h3', 'mkt-title', `Hiệu quả từng bài đã xuất bản (${published.length})`));
+  const perfHead = el('div', 'mkt-row');
+  perfHead.append(el('h3', 'mkt-title', `Hiệu quả từng bài đã xuất bản (${published.length})`));
+  perfCard.append(perfHead);
   if (!published.length) {
-    perfCard.append(el('p', 'mkt-muted', 'Chưa có bài viết nào xuất bản thực tế. Analytics AI & Báo cáo AI CEO chỉ chạy sau khi có bài đăng thành công.'));
+    perfCard.append(el('p', 'mkt-muted', 'Chưa có bài viết nào xuất bản thực tế trong mục này.'));
   } else {
+    const perfList = el('div', 'mkt-sched-list');
     for (const p of published) {
       const m = p.metrics || {};
-      const item = el('div', 'mkt-sched');
-      item.append(
-        el('strong', null, p.title),
-        el('div', 'mkt-muted', `ID ngoài: ${p.externalPostId || p.id} · Hiển thị: ${m.impressions || 0} · Thích: ${m.likes || 0} · Bình luận: ${m.comments || 0} · Click: ${m.clicks || 0} · Đơn: ${m.orders || 0}`)
-      );
+      const item = el('div', 'mkt-perf-item');
+      const top = el('div', 'mkt-perf-head');
+      const info = el('div', 'mkt-perf-info');
+      const pageName = fpById.get(p.fanpageId);
+      const titleRow = el('div', 'mkt-row');
+      if (pageName) titleRow.append(el('span', 'mkt-code', pageName));
+      titleRow.append(el('b', 'mkt-perf-title', p.title));
+      info.append(titleRow);
+
+      const idText = p.externalPostId || p.id;
+      const subRow = el('div', 'mkt-row');
+      subRow.append(el('small', 'mkt-path', `ID: ${idText}`));
+      if (p.externalPostId && p.externalPostId.includes('_')) {
+        const fbLink = el('a', 'mkt-muted');
+        fbLink.href = `https://www.facebook.com/${encodeURIComponent(p.externalPostId)}`;
+        fbLink.target = '_blank';
+        fbLink.rel = 'noopener noreferrer';
+        fbLink.textContent = 'Xem trên FB ↗';
+        subRow.append(fbLink);
+      }
+      info.append(subRow);
+
       const syncBtn = el('button', 'btn btn--sm');
       syncBtn.type = 'button';
-      syncBtn.append(withIcon('refresh', 'Kéo chỉ số từ API chính thức'));
+      syncBtn.append(withIcon('refresh', 'Kéo chỉ số'));
       syncBtn.addEventListener('click', async () => {
         syncBtn.disabled = true;
         const r = await apiPost('/api/social/posts/metrics', { postId: p.id });
@@ -1785,12 +2082,31 @@ export function renderReportsAndLogs({ campaign, social, apiPost, toast, loadSta
         toast(r?.ok ? 'Đã đồng bộ chỉ số mới nhất!' : (r?.error || 'Chưa kéo được từ API'));
         await loadState();
       });
-      item.append(syncBtn);
-      perfCard.append(item);
+      top.append(info, syncBtn);
+
+      const metricsRow = el('div', 'mkt-perf-metrics');
+      const chips = [
+        ['Hiển thị', fmtNum(m.impressions)],
+        ['Reach', fmtNum(m.reach)],
+        ['Thích', fmtNum(m.likes)],
+        ['Bình luận', fmtNum(m.comments)],
+        ['Chia sẻ', fmtNum(m.shares)],
+        ['Click', fmtNum(m.clicks)],
+        ['Đơn', fmtNum(m.orders)],
+      ];
+      for (const [lbl, val] of chips) {
+        const chip = el('span', 'mkt-metric-chip');
+        chip.append(document.createTextNode(`${lbl}: `), el('b', null, val));
+        metricsRow.append(chip);
+      }
+      item.append(top, metricsRow);
+      perfList.append(item);
     }
+    perfCard.append(perfList);
   }
   frag.append(perfCard);
 
+  // 3. Clean Activity Timeline
   const logCard = el('div', 'mkt-card');
   const logTitle = el('h3', 'mkt-title mkt-title-ic');
   logTitle.append(withIcon('clipboard', `Nhật ký hoạt động (${logs.length})`));
@@ -1798,15 +2114,18 @@ export function renderReportsAndLogs({ campaign, social, apiPost, toast, loadSta
   if (!logs.length) {
     logCard.append(el('p', 'mkt-muted', 'Chưa có bản ghi nhật ký nào.'));
   } else {
-    const list = el('div', 'mkt-sched-list');
+    const list = el('div', 'mkt-log-list');
     for (const lg of logs.slice(0, 40)) {
-      const row = el('div', 'mkt-sched');
+      const row = el('div', 'mkt-log-row');
       const ts = new Date(lg.createdAt).toLocaleString('vi-VN');
-      row.append(
-        el('div', 'mkt-sched-head'),
-      );
-      row.lastChild.append(el('strong', null, `${lg.action} · ${lg.actor}`), el('span', 'mkt-path', ts));
-      row.append(el('div', 'mkt-muted', lg.detail));
+      const head = el('div', 'mkt-row');
+      const left = el('div', 'mkt-row');
+      const lvl = lg.level === 'success' ? 'approved' : lg.level === 'warn' ? 'pending_review' : lg.level === 'error' ? 'error' : 'working';
+      const pill = el('span', 'mkt-pill', LOG_ACTION_LABELS[lg.action] || lg.action);
+      pill.dataset.st = lvl;
+      left.append(pill, el('small', 'mkt-muted', lg.actor || 'system'));
+      head.append(left, el('span', 'mkt-path', ts));
+      row.append(head, el('div', 'mkt-log-detail', lg.detail));
       list.append(row);
     }
     logCard.append(list);

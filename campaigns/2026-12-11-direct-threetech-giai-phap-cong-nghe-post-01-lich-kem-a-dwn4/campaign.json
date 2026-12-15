@@ -1,0 +1,588 @@
+{
+  "id": "2026-12-11-direct-threetech-giai-phap-cong-nghe-post-01-lich-kem-a-dwn4",
+  "kind": "direct",
+  "division": "social-auto",
+  "title": "⚡ [ThreeTech - Giải Pháp Công Nghệ ] [POST-01] Lịch Kèm ảnh thật — Lạp xưởng thịt heo",
+  "product": "Lạp xưởng thịt heo",
+  "accountId": "fb-1701952841530152",
+  "fanpageIds": [
+    "fp-fb-1442806425586808",
+    "fp-fb-924401704089759"
+  ],
+  "postingMode": "immediate_after_approve",
+  "postStyle": "photo",
+  "bgColor": "",
+  "seedComments": true,
+  "commentLink": "",
+  "commentProducts": [
+    {
+      "name": "Lạp xưởng thịt heo",
+      "price": "79.000",
+      "unit": "1 phần",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": ""
+    },
+    {
+      "name": "Túi thơm lavender",
+      "price": "19.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": ""
+    },
+    {
+      "name": "Gối công thái học",
+      "price": "75.000",
+      "unit": "",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": ""
+    },
+    {
+      "name": "Khô gà lá chanh",
+      "price": "65.000",
+      "unit": "hũ 300g",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-04"
+    },
+    {
+      "name": "Khô bò miếng mềm",
+      "price": "115.000",
+      "unit": "gói 250g",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-05"
+    },
+    {
+      "name": "Bánh tráng trộn Tây Ninh",
+      "price": "25.000",
+      "unit": "bịch",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-06"
+    },
+    {
+      "name": "Cơm cháy chà bông",
+      "price": "49.000",
+      "unit": "gói 250g",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-07"
+    },
+    {
+      "name": "Mít sấy giòn Đà Lạt",
+      "price": "55.000",
+      "unit": "gói 300g",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-08"
+    },
+    {
+      "name": "Hạt điều rang muối Bình Phước",
+      "price": "129.000",
+      "unit": "hộp 500g",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-09"
+    },
+    {
+      "name": "Trà sữa túi lọc Thái Lan",
+      "price": "45.000",
+      "unit": "hộp 10 gói",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-10"
+    },
+    {
+      "name": "Mật ong hoa nhãn nguyên chất",
+      "price": "165.000",
+      "unit": "chai 500ml",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-11"
+    },
+    {
+      "name": "Nước rửa tay hương trà xanh",
+      "price": "39.000",
+      "unit": "chai 500ml",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-12"
+    },
+    {
+      "name": "Khăn giấy rút lụa cao cấp",
+      "price": "89.000",
+      "unit": "lốc 10 gói",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-13"
+    },
+    {
+      "name": "Túi rác tự hủy sinh học",
+      "price": "35.000",
+      "unit": "combo 3 cuộn",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-14"
+    },
+    {
+      "name": "Bình giữ nhiệt inox 304",
+      "price": "139.000",
+      "unit": "cái 750ml",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-15"
+    },
+    {
+      "name": "Hộp cơm giữ nhiệt 3 ngăn",
+      "price": "159.000",
+      "unit": "bộ",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-16"
+    },
+    {
+      "name": "Đèn ngủ cảm biến ánh sáng",
+      "price": "49.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-17"
+    },
+    {
+      "name": "Quạt mini cầm tay pin trâu",
+      "price": "89.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-18"
+    },
+    {
+      "name": "Giá đỡ điện thoại xoay 360",
+      "price": "35.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-19"
+    },
+    {
+      "name": "Cáp sạc nhanh Type-C 100W",
+      "price": "59.000",
+      "unit": "sợi 1.5m",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-20"
+    },
+    {
+      "name": "Tai nghe nhét tai chống ồn",
+      "price": "149.000",
+      "unit": "bộ",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-21"
+    },
+    {
+      "name": "Bàn chải điện sóng âm",
+      "price": "179.000",
+      "unit": "bộ 4 đầu",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-22"
+    },
+    {
+      "name": "Máy tăm nước mini du lịch",
+      "price": "269.000",
+      "unit": "máy",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-23"
+    },
+    {
+      "name": "Sữa rửa mặt dịu nhẹ pH 5.5",
+      "price": "119.000",
+      "unit": "tuýp 150ml",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-24"
+    },
+    {
+      "name": "Kem chống nắng nâng tone",
+      "price": "145.000",
+      "unit": "tuýp 50ml",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-25"
+    },
+    {
+      "name": "Mặt nạ cấp ẩm B5",
+      "price": "79.000",
+      "unit": "hộp 10 miếng",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-26"
+    },
+    {
+      "name": "Tẩy tế bào chết body cà phê",
+      "price": "69.000",
+      "unit": "hũ 200g",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-27"
+    },
+    {
+      "name": "Dầu gội bưởi kích mọc tóc",
+      "price": "135.000",
+      "unit": "chai 500ml",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-28"
+    },
+    {
+      "name": "Xịt dưỡng tóc tinh dầu bưởi",
+      "price": "75.000",
+      "unit": "chai 100ml",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-29"
+    },
+    {
+      "name": "Son dưỡng môi mật ong",
+      "price": "39.000",
+      "unit": "thỏi",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-30"
+    },
+    {
+      "name": "Bông tẩy trang 3 lớp",
+      "price": "29.000",
+      "unit": "túi 222 miếng",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-31"
+    },
+    {
+      "name": "Áo thun cotton basic unisex",
+      "price": "99.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-32"
+    },
+    {
+      "name": "Quần short đũi nam thoáng mát",
+      "price": "89.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-33"
+    },
+    {
+      "name": "Vớ cổ ngắn khử mùi",
+      "price": "49.000",
+      "unit": "combo 5 đôi",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-34"
+    },
+    {
+      "name": "Mũ lưỡi trai kaki thêu chữ",
+      "price": "65.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-35"
+    },
+    {
+      "name": "Túi tote vải canvas dày",
+      "price": "59.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-36"
+    },
+    {
+      "name": "Balo chống thấm đa năng",
+      "price": "189.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-37"
+    },
+    {
+      "name": "Dép đi trong nhà đế êm",
+      "price": "45.000",
+      "unit": "đôi",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-38"
+    },
+    {
+      "name": "Áo mưa cánh dơi 2 đầu",
+      "price": "79.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-39"
+    },
+    {
+      "name": "Ô dù gấp gọn chống UV",
+      "price": "95.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-40"
+    },
+    {
+      "name": "Kẹp tóc càng cua nhám Hàn Quốc",
+      "price": "29.000",
+      "unit": "set 3 cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-41"
+    },
+    {
+      "name": "Thảm lau chân siêu thấm",
+      "price": "49.000",
+      "unit": "tấm",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-42"
+    },
+    {
+      "name": "Bộ ga gối cotton Poly 3 món",
+      "price": "149.000",
+      "unit": "bộ",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-43"
+    },
+    {
+      "name": "Chăn hè chần bông mỏng nhẹ",
+      "price": "199.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-44"
+    },
+    {
+      "name": "Móc treo quần áo inox",
+      "price": "55.000",
+      "unit": "lốc 10 cái",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-45"
+    },
+    {
+      "name": "Giỏ đựng đồ gấp gọn",
+      "price": "69.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-46"
+    },
+    {
+      "name": "Kệ gia vị 2 tầng dán tường",
+      "price": "89.000",
+      "unit": "bộ",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-47"
+    },
+    {
+      "name": "Hộp đựng thực phẩm tủ lạnh",
+      "price": "75.000",
+      "unit": "set 4 hộp",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-48"
+    },
+    {
+      "name": "Chảo chống dính đáy từ 24cm",
+      "price": "169.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-49"
+    },
+    {
+      "name": "Bình xịt dầu ăn thủy tinh",
+      "price": "59.000",
+      "unit": "chai 200ml",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-50"
+    },
+    {
+      "name": "Giấy nến lót nồi chiên không dầu",
+      "price": "39.000",
+      "unit": "hộp 100 tờ",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-51"
+    },
+    {
+      "name": "Cân tiểu ly nhà bếp điện tử",
+      "price": "85.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-52"
+    },
+    {
+      "name": "Máy xay tỏi ớt mini USB",
+      "price": "79.000",
+      "unit": "máy",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-53"
+    },
+    {
+      "name": "Nước giặt xả lưu hương 3.6L",
+      "price": "139.000",
+      "unit": "can",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-54"
+    },
+    {
+      "name": "Viên tẩy lồng máy giặt",
+      "price": "35.000",
+      "unit": "hộp 12 viên",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-55"
+    },
+    {
+      "name": "Nến thơm tinh dầu thư giãn",
+      "price": "69.000",
+      "unit": "hũ 150g",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-56"
+    },
+    {
+      "name": "Tinh dầu sả chanh đuổi muỗi",
+      "price": "55.000",
+      "unit": "lọ 50ml",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-57"
+    },
+    {
+      "name": "Sáp thơm phòng ô tô cao cấp",
+      "price": "49.000",
+      "unit": "hũ",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-58"
+    },
+    {
+      "name": "Đèn bắt muỗi tia UV an toàn",
+      "price": "119.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-59"
+    },
+    {
+      "name": "Bình tưới cây phun sương 1.5L",
+      "price": "49.000",
+      "unit": "bình",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-60"
+    },
+    {
+      "name": "Đồ chơi xếp hình nam châm",
+      "price": "159.000",
+      "unit": "bộ 42 chi tiết",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-61"
+    },
+    {
+      "name": "Bút lông màu 48 cây rửa được",
+      "price": "79.000",
+      "unit": "hộp",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-62"
+    },
+    {
+      "name": "Sổ tay bìa da A5 dày 200 trang",
+      "price": "45.000",
+      "unit": "cuốn",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-63"
+    },
+    {
+      "name": "Bút bi gel ngòi 0.5mm mực đen",
+      "price": "35.000",
+      "unit": "hộp 12 cây",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-64"
+    },
+    {
+      "name": "Đèn bàn học chống cận LED",
+      "price": "169.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-65"
+    },
+    {
+      "name": "Chuột không dây silent êm ái",
+      "price": "109.000",
+      "unit": "con",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-66"
+    },
+    {
+      "name": "Lót chuột cỡ lớn 80x30cm",
+      "price": "65.000",
+      "unit": "tấm",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-67"
+    },
+    {
+      "name": "Cây lăn bụi quần áo 60 lớp",
+      "price": "29.000",
+      "unit": "bộ 2 lõi",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-68"
+    },
+    {
+      "name": "Thức ăn hạt cho mèo 1.5kg",
+      "price": "115.000",
+      "unit": "túi",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-69"
+    },
+    {
+      "name": "Cát đậu nành khử mùi cho mèo",
+      "price": "89.000",
+      "unit": "túi 6L",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-70"
+    },
+    {
+      "name": "Dây nhảy thể dục đếm vòng",
+      "price": "55.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-71"
+    },
+    {
+      "name": "Thảm tập yoga TPE 6mm",
+      "price": "165.000",
+      "unit": "tấm + túi",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-72"
+    },
+    {
+      "name": "Con lăn massage giãn cơ",
+      "price": "95.000",
+      "unit": "cái",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-73"
+    },
+    {
+      "name": "Trà hoa cúc đường phèn",
+      "price": "69.000",
+      "unit": "hộp 20 viên",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-74"
+    },
+    {
+      "name": "Gừng mật ong hòa tan",
+      "price": "75.000",
+      "unit": "hộp 18 gói",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-75"
+    },
+    {
+      "name": "Yến mạch cán dẹt nguyên chất",
+      "price": "59.000",
+      "unit": "túi 500g",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-76"
+    },
+    {
+      "name": "Bánh quy bơ sữa ít đường",
+      "price": "85.000",
+      "unit": "hộp thiếc 350g",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-77"
+    },
+    {
+      "name": "Cà phê rang xay phin truyền thống",
+      "price": "99.000",
+      "unit": "gói 500g",
+      "imageUrl": "/api/marketing/data/image?file=n-th--Cover-mxeeq4n2-cbc3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-78"
+    },
+    {
+      "name": "Nước chấm mắm tỏi ớt pha sẵn",
+      "price": "39.000",
+      "unit": "chai 300ml",
+      "imageUrl": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+      "link": "https://shopee.vn/product/demo/sp-79"
+    },
+    {
+      "name": "Sa tế tôm cay thơm",
+      "price": "32.000",
+      "unit": "hũ 180g",
+      "imageUrl": "/api/marketing/data/image?file=465609754_860296656309791_61145717419838-mxeerj6m-2409.jpg",
+      "link": "https://shopee.vn/product/demo/sp-80"
+    }
+  ],
+  "seoKeywords": "",
+  "mediaSpec": "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg",
+  "mediaUrls": [
+    "/api/marketing/data/image?file=1204--1--Cover-mxd0c5qg-9cb3.jpg"
+  ],
+  "approvalMode": "manual",
+  "createdAt": 1796975508237,
+  "dir": "campaigns/2026-12-11-direct-threetech-giai-phap-cong-nghe-post-01-lich-kem-a-dwn4",
+  "departments": {}
+}

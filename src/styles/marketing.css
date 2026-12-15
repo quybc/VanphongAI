@@ -1116,6 +1116,50 @@ mark.mkt-attn { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; 
 .mkt-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6a5cff, #3b82f6); transition: width .3s ease; }
 .mkt-progress-fill.is-done { background: #0e9f6e; }
 .mkt-progress-fill.is-paused { background: #f59e0b; }
+
+/* ---------- Veltra Analytics / Hiệu quả & Nhật ký ---------- */
+.mkt-kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1020px) { .mkt-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .mkt-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mkt-kpi-tile { display: grid; gap: 3px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); }
+.mkt-kpi-lbl { font-size: .72rem; font-weight: 600; color: var(--muted); }
+.mkt-kpi-val { font-size: 1.25rem; font-weight: 800; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.mkt-kpi-sub { font-size: .7rem; color: var(--muted); }
+
+.mkt-perf-item { display: grid; gap: 10px; padding: 13px 15px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); }
+.mkt-perf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mkt-perf-info { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.mkt-perf-title { font-size: .84rem; font-weight: 700; color: var(--ink); line-height: 1.35; }
+.mkt-perf-metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+.mkt-metric-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); font-size: .73rem; color: var(--muted); }
+.mkt-metric-chip b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.mkt-log-list { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; }
+.mkt-log-row { display: grid; gap: 5px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--card-2); }
+.mkt-log-detail { font-size: .8rem; color: var(--ink); line-height: 1.45; }
+
+.mkt-ai-analysis {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #c7d2fe;
+  background: #f8faff;
+}
+.mkt-ai-analysis b { color: var(--ink); font-size: .86rem; }
+
+.mkt-loading-card { border-color: #c7d2fe; background: #f8faff; }
+.mkt-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid #c7d2fe;
+  border-top-color: #6a5cff;
+  display: inline-block;
+  flex: none;
+  animation: mktSpin .75s linear infinite;
+}
+@keyframes mktSpin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) {
   .mkt-page-post { flex-direction: column; align-items: stretch; }
   .mkt-page-post-act { justify-content: flex-end; }
